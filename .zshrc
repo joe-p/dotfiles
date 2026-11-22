@@ -90,6 +90,7 @@ alias lzd='lazydocker'
 alias pn='pnpm'
 alias lzdot='lazygit --git-dir=$HOME/.dotfiles/ --work-tree=$HOME'
 alias dc='docker compose'
+alias sol='pi --model model-proxy/codex/gpt-6.2-sol'
 
 ####################
 # Functions
