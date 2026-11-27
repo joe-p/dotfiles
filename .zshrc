@@ -36,7 +36,11 @@ export CLAUDE_CODE_AGENT_RULE_DISABLED=1
 unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL
 export ANTHROPIC_BASE_URL="http://100.101.224.41:8080/claude_sub/"
 # ANTHROPIC_CUSTOM_HEADERS should be in .zshrc.local
-# export ANTHROPIC_CUSTOM_HEADERS="x-model-proxy-key: Bearer <KEY>" 
+# export ANTHROPIC_CUSTOM_HEADERS="x-model-proxy-key: Bearer <KEY>"
+
+if [ -n "${HC_TERMINAL_SOCKET:-}" ]; then
+  export SSH_AUTH_SOCK=~/.ssh/agent.sock
+fi
 
 ####################
 # PATH modifications
