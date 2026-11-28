@@ -27,6 +27,12 @@
 !.config/kitty/
 !.config/kitty/*
 
+!.config/herdr-app/
+!.config/herdr-app/keys.json
+!.config/herdr-app/settings.json
+!.config/herdr-app/themes/
+!.config/herdr-app/themes/*
+
 # ~/.omp
 !.omp/
 !.omp/agent/
