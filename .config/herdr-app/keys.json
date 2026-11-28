@@ -58,14 +58,7 @@
     "ctrl-7": "space.select:7",
     "ctrl-8": "space.select:8",
     "ctrl-9": "space.select:9",
-    "cmd-k": {
-     "command": "space.new",
-     "args": {
-       "name": "picker",
-       "machine": "",
-       "argv": ["zsh", "-lc", "bun ~/git/joe-p/lima-vms/herdr-picker.ts"]
-     }
-   }
+    "cmd-k": "mod.open:repo-switcher"
   },
   "terminal": {
     "cmd-f": "terminal.search",

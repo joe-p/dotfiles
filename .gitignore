@@ -33,6 +33,9 @@
 !.config/herdr-app/themes/
 !.config/herdr-app/themes/*
 
+!.herdr/
+!.herdr/**
+
 # ~/.omp
 !.omp/
 !.omp/agent/

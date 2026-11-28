@@ -4,3 +4,6 @@
 [submodule ".pi/agent/vendor/pi-openai-usage"]
 	path = .pi/agent/vendor/pi-openai-usage
 	url = https://github.com/joe-p/pi-openai-usage.git
+[submodule ".herdr/mods/herdr-app-switcher"]
+	path = .herdr/mods/herdr-app-switcher
+	url = https://github.com/joe-p/herdr-app-switcher
