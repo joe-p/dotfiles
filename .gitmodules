@@ -8,5 +8,5 @@
 	path = .config/herdr-app/mods/repo-switcher
 	url = https://github.com/joe-p/herdr-app-switcher
 [submodule "/Users/joe.guest/.config/herdr-app/mods/gh-prs"]
-	path = /Users/joe.guest/.config/herdr-app/mods/gh-prs
+	path = .config/herdr-app/mods/gh-prs
 	url = https://github.com/joe-p/herdr-app-gh
