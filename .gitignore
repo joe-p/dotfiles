@@ -32,6 +32,8 @@
 !.config/herdr-app/settings.json
 !.config/herdr-app/themes/
 !.config/herdr-app/themes/*
+!.config/herdr-app/mods/
+!.config/herdr-app/mods/herdr-app-switcher
 
 !.herdr/
 !.herdr/**

@@ -154,7 +154,6 @@ sshtun() {
     setopt xtrace
 
     ssh -N \
-        -o ExitOnForwardFailure=yes \
         -o ServerAliveInterval=15 \
         -o ServerAliveCountMax=3 \
         -o TCPKeepAlive=yes \
