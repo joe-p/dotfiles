@@ -46,6 +46,7 @@ opencode = { version = "latest", allow_builds = ["@opencode/cli"], lazy = true }
 "npm:skills" = { version = "latest", lazy = true, lazy_bins = ["skills"] }
 pi = { version = "latest", lazy = true }
 "cargo:circom-lsp" = { version = "0.1.3", lazy = true, lazy_bins = ["circom-lsp"] }
+"pipx:algokit" = "latest"
 
 [settings]
 lockfile = true
