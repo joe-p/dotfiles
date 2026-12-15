@@ -1,7 +1,7 @@
 {
   "lastChangelogVersion": "1.6.0",
   "defaultProvider": "model-proxy",
-  "defaultModel": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  "defaultModel": "openrouter/deepseek/deepseek-v4.1-flash-1214",
   "defaultThinkingLevel": "high",
   "theme": "catppuccin-macchiato",
   "compaction": {
