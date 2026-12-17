@@ -8362,6 +8362,10 @@ url = "https://dl.google.com/go/go1.27.4.windows-amd64.zip"
 version = "4.0.0"
 backend = "go:github.com/boyter/scc/v4"
 
+[[tools."go:github.com/joe-p/algorand-cli-go/cmd/algorand"]]
+version = "0.3.0"
+backend = "go:github.com/joe-p/algorand-cli-go/cmd/algorand"
+
 [[tools."go:golang.org/x/tools/gopls"]]
 version = "0.23.0"
 backend = "go:golang.org/x/tools/gopls"
