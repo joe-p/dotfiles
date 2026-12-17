@@ -5723,73 +5723,73 @@ url = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-extra.7z"
 url_api = "https://api.github.com/repos/ip7z/7zip/releases/assets/720543114"
 
 [[tools.agy]]
-version = "1.5.20"
+version = "1.5.31"
 backend = "aqua:google-antigravity/antigravity-cli"
 
 [tools.agy."platforms.linux-arm64"]
-checksum = "sha256:561694715657ff8d3e790fd723de0a5e8be624e95f8b839f171cbafdf334ab9b"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921580"
+checksum = "sha256:821aa8ed33fc494b53f178b1a77b6fb9e9bbb4fd3f9e41ea32fb6ded19be4d08"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742138"
 
 [tools.agy."platforms.linux-arm64-musl"]
-checksum = "sha256:561694715657ff8d3e790fd723de0a5e8be624e95f8b839f171cbafdf334ab9b"
+checksum = "sha256:821aa8ed33fc494b53f178b1a77b6fb9e9bbb4fd3f9e41ea32fb6ded19be4d08"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921580"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742138"
 
 [tools.agy."platforms.linux-x64"]
-checksum = "sha256:7a29d559fed896471a846e067023eee84e4bed60654f1dd0c9e00f70671565eb"
+checksum = "sha256:5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921578"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742132"
 
 [tools.agy."platforms.linux-x64-baseline"]
-checksum = "sha256:7a29d559fed896471a846e067023eee84e4bed60654f1dd0c9e00f70671565eb"
+checksum = "sha256:5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921578"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742132"
 
 [tools.agy."platforms.linux-x64-musl"]
-checksum = "sha256:7a29d559fed896471a846e067023eee84e4bed60654f1dd0c9e00f70671565eb"
+checksum = "sha256:5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921578"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742132"
 
 [tools.agy."platforms.linux-x64-musl-baseline"]
-checksum = "sha256:7a29d559fed896471a846e067023eee84e4bed60654f1dd0c9e00f70671565eb"
+checksum = "sha256:5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921578"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742132"
 
 [tools.agy."platforms.macos-arm64"]
-checksum = "sha256:361b26b1425890022e53d38c8ad5744fe769ead87cc1ec81c722f2c8d1ee7d2e"
+checksum = "sha256:34752db78cee0e846f225385ed9d8d5db021a06c106758638b778fdccdd65d51"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_mac_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921808"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_mac_arm64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742637"
 
 [tools.agy."platforms.macos-x64"]
-checksum = "sha256:57f24d7068cf49f023759a3f930cd9aabc40e973b754d300d2a7191bbec1e13a"
+checksum = "sha256:a94d2c4f0c5938c9ff7dc729ff0dc19cb6fb29af49c0534f5c99f340a75f69b6"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_mac_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921583"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_mac_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742139"
 
 [tools.agy."platforms.macos-x64-baseline"]
-checksum = "sha256:57f24d7068cf49f023759a3f930cd9aabc40e973b754d300d2a7191bbec1e13a"
+checksum = "sha256:a94d2c4f0c5938c9ff7dc729ff0dc19cb6fb29af49c0534f5c99f340a75f69b6"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_mac_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921583"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_mac_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742139"
 
 [tools.agy."platforms.windows-x64"]
-checksum = "sha256:a5980b15ee373157734f78b897a37e27e3868af4341a3ef97f247ec6185c9d5f"
+checksum = "sha256:974bc5f3ec31b2680b51ac274e8d7bbcfdfb8b89646569b47ff388c92fb04461"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_windows_x64.zip"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921815"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_windows_x64.zip"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742662"
 
 [tools.agy."platforms.windows-x64-baseline"]
-checksum = "sha256:a5980b15ee373157734f78b897a37e27e3868af4341a3ef97f247ec6185c9d5f"
+checksum = "sha256:974bc5f3ec31b2680b51ac274e8d7bbcfdfb8b89646569b47ff388c92fb04461"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.20/agy_cli_windows_x64.zip"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/806921815"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_windows_x64.zip"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/882742662"
 
 [[tools.bat]]
 version = "0.26.1"
@@ -6559,73 +6559,73 @@ conda_deps = [
 ]
 
 [[tools.claude]]
-version = "2.1.332"
+version = "2.1.347"
 backend = "aqua:anthropics/claude-code"
 
 [tools.claude."platforms.linux-arm64"]
-checksum = "sha256:e9378099be748c8dd473884ec47cf8eea5dfcc3ae70cfaeba2695d06846d28f2"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036289"
+checksum = "sha256:0a0f45935fb7b0795153ddf80af9793e950217634bd7ac59d4309967e49cd75b"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880670348"
 
 [tools.claude."platforms.linux-arm64-musl"]
-checksum = "sha256:4c06188bf07f158fa3abcbb42332ee295b2bec5ae910fd9990c1b6a8301435ee"
+checksum = "sha256:14a9e2bbf760bbfd8866a7fd6efe77cc5e97109bd47088bb67f97d67ddd786fd"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-arm64-musl.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036290"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-arm64-musl.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880669772"
 
 [tools.claude."platforms.linux-x64"]
-checksum = "sha256:cab5bc60de00f7238b7974d281db4c177385490744ee44b329f6509e1606ca3c"
+checksum = "sha256:d80db2dba58bf15b0860b4f003581a3ad7e102e64932140b26be7711c91fd462"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036647"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880671366"
 
 [tools.claude."platforms.linux-x64-baseline"]
-checksum = "sha256:cab5bc60de00f7238b7974d281db4c177385490744ee44b329f6509e1606ca3c"
+checksum = "sha256:d80db2dba58bf15b0860b4f003581a3ad7e102e64932140b26be7711c91fd462"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036647"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880671366"
 
 [tools.claude."platforms.linux-x64-musl"]
-checksum = "sha256:d1051affbf07ea5073390ca58ca2b8851fa6bbe17824673bef344280e7d28c24"
+checksum = "sha256:72ed9b570c3a4c03d74b98a475027f6fdf35f07e49ac7f716747ee7fb97a7412"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-x64-musl.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036294"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-x64-musl.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880670833"
 
 [tools.claude."platforms.linux-x64-musl-baseline"]
-checksum = "sha256:d1051affbf07ea5073390ca58ca2b8851fa6bbe17824673bef344280e7d28c24"
+checksum = "sha256:72ed9b570c3a4c03d74b98a475027f6fdf35f07e49ac7f716747ee7fb97a7412"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-linux-x64-musl.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036294"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-x64-musl.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880670833"
 
 [tools.claude."platforms.macos-arm64"]
-checksum = "sha256:96d9c674ec1da19b96d1f143129f1a032f65b5991421aeac8d2f1bd4c3881c69"
+checksum = "sha256:1a4aa87e2f80de662363c4e05162f1603674abf5a8baa65667671839dacd8d3d"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036291"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880668771"
 
 [tools.claude."platforms.macos-x64"]
-checksum = "sha256:be892b18103dbfb5bac905fdfa910d19dde90696b4b5ac7854f343b5bce5a2de"
+checksum = "sha256:095cdd45f15a314a4790625c00d1f509d9fad3304799d64a963e1c676639abaf"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036288"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880669274"
 
 [tools.claude."platforms.macos-x64-baseline"]
-checksum = "sha256:be892b18103dbfb5bac905fdfa910d19dde90696b4b5ac7854f343b5bce5a2de"
+checksum = "sha256:095cdd45f15a314a4790625c00d1f509d9fad3304799d64a963e1c676639abaf"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036288"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880669274"
 
 [tools.claude."platforms.windows-x64"]
-checksum = "sha256:eafee4d453b21d5b4bd15fd185bf02a47e0144df9b58dabb8f21b56a86a7bee1"
+checksum = "sha256:363839b5ad1f6e228e2fcdd7c57f05a2e8cf1ac493ab263ff9d2d8fdb11be1a6"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-win32-x64.zip"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036669"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-win32-x64.zip"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880672672"
 
 [tools.claude."platforms.windows-x64-baseline"]
-checksum = "sha256:eafee4d453b21d5b4bd15fd185bf02a47e0144df9b58dabb8f21b56a86a7bee1"
+checksum = "sha256:363839b5ad1f6e228e2fcdd7c57f05a2e8cf1ac493ab263ff9d2d8fdb11be1a6"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.332/claude-win32-x64.zip"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/789036669"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-win32-x64.zip"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880672672"
 
 [[tools.cmake]]
 version = "4.4.5"
@@ -8906,73 +8906,73 @@ backend = "npm:@opencode/cli"
 allow_builds = '["@opencode/cli"]'
 
 [[tools.pi]]
-version = "1.6.0"
+version = "1.10.0"
 backend = "aqua:earendil-works/pi"
 
 [tools.pi."platforms.linux-arm64"]
-checksum = "sha256:5404547b9739be596d50ae7142c52535899e8e7dd37a7bace9be593e0355b468"
-checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562443"
+checksum = "sha256:8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551057"
 
 [tools.pi."platforms.linux-arm64-musl"]
-checksum = "sha256:5404547b9739be596d50ae7142c52535899e8e7dd37a7bace9be593e0355b468"
+checksum = "sha256:8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562443"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551057"
 
 [tools.pi."platforms.linux-x64"]
-checksum = "sha256:ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1"
+checksum = "sha256:9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562455"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551058"
 
 [tools.pi."platforms.linux-x64-baseline"]
-checksum = "sha256:ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1"
+checksum = "sha256:9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562455"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551058"
 
 [tools.pi."platforms.linux-x64-musl"]
-checksum = "sha256:ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1"
+checksum = "sha256:9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562455"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551058"
 
 [tools.pi."platforms.linux-x64-musl-baseline"]
-checksum = "sha256:ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1"
+checksum = "sha256:9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562455"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551058"
 
 [tools.pi."platforms.macos-arm64"]
-checksum = "sha256:6429287b7ae98d726ec577815d14fd680e7c587e89ecc5153b4a145dc4adba33"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562449"
+checksum = "sha256:f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f"
+checksum_source = "mise-versions"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551054"
 
 [tools.pi."platforms.macos-x64"]
-checksum = "sha256:5b69cd87c3b00e74cce2d1499df3b7a1ec73632f11abf64696d110f0f4dc4192"
+checksum = "sha256:ef00212bb6347f81c9c0ab1fde4d07ba958ffb26078e07e6c6202ab1907fe4e6"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562451"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551063"
 
 [tools.pi."platforms.macos-x64-baseline"]
-checksum = "sha256:5b69cd87c3b00e74cce2d1499df3b7a1ec73632f11abf64696d110f0f4dc4192"
+checksum = "sha256:ef00212bb6347f81c9c0ab1fde4d07ba958ffb26078e07e6c6202ab1907fe4e6"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562451"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551063"
 
 [tools.pi."platforms.windows-x64"]
-checksum = "sha256:f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c"
+checksum = "sha256:ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-windows-x64.zip"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562502"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-windows-x64.zip"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551195"
 
 [tools.pi."platforms.windows-x64-baseline"]
-checksum = "sha256:f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c"
+checksum = "sha256:ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb"
 checksum_source = "mise-versions"
-url = "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-windows-x64.zip"
-url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/771562502"
+url = "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-windows-x64.zip"
+url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551195"
 
 [[tools."pipx:algokit"]]
 version = "2.10.2"
