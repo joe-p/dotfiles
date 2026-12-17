@@ -27,23 +27,6 @@ require('gitsigns').setup({
       vim.keymap.set(mode, l, r, opts)
     end
 
-    -- Navigation
-    map('n', ']g', function()
-      if vim.wo.diff then
-        vim.cmd.normal({ ']g', bang = true })
-      else
-        gitsigns.nav_hunk('next')
-      end
-    end, { desc = 'Jump to next [g]it change' })
-
-    map('n', '[g', function()
-      if vim.wo.diff then
-        vim.cmd.normal({ '[g', bang = true })
-      else
-        gitsigns.nav_hunk('prev')
-      end
-    end, { desc = 'Jump to previous [g]it change' })
-
     -- Actions
     -- visual mode
     map('v', '<leader>Hs', function()
@@ -69,3 +52,22 @@ require('gitsigns').setup({
     map('n', '<leader>Tg', gitsigns.toggle_deleted, { desc = '[T]oggle [g]it show deleted' })
   end,
 })
+
+-- Navigation is global rather than buffer-local so plugins that bind ]g/[g
+-- buffer-locally in their own views (e.g. codediff) win regardless of whether
+-- gitsigns attaches before or after the view is opened.
+vim.keymap.set('n', ']g', function()
+  if vim.wo.diff then
+    vim.cmd.normal({ ']g', bang = true })
+  else
+    require('gitsigns').nav_hunk('next')
+  end
+end, { desc = 'Jump to next [g]it change' })
+
+vim.keymap.set('n', '[g', function()
+  if vim.wo.diff then
+    vim.cmd.normal({ '[g', bang = true })
+  else
+    require('gitsigns').nav_hunk('prev')
+  end
+end, { desc = 'Jump to previous [g]it change' })
