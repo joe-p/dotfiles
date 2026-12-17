@@ -64,6 +64,12 @@
       "args": {
         "id": "gh-prs"
       }
+    },
+    "cmd-shift-f": {
+      "command": "mod.open",
+      "args": {
+        "name": "ports"
+      }
     }
   },
   "terminal": {
