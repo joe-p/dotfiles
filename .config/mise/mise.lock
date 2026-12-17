@@ -8297,6 +8297,63 @@ checksum_source = "mise-versions"
 url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-macos-x86_64.tar.gz"
 url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516474"
 
+[[tools."github:zenbu-labs/terminal-browser"]]
+version = "0.19.0"
+backend = "github:zenbu-labs/terminal-browser"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-arm64"]
+checksum = "sha256:3788d15c0c80c9db25e0acc4532a7f250b0c692079a8c9aaa517c4bf2d2d644f"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856067"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-arm64-musl"]
+checksum = "sha256:3788d15c0c80c9db25e0acc4532a7f250b0c692079a8c9aaa517c4bf2d2d644f"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856067"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-x64"]
+checksum = "sha256:9244661b7905c52df1d54a7b1e8647b316ac81e3173c8b2971b6579772d1da7b"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856065"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-x64-baseline"]
+checksum = "sha256:9244661b7905c52df1d54a7b1e8647b316ac81e3173c8b2971b6579772d1da7b"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856065"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-x64-musl"]
+checksum = "sha256:9244661b7905c52df1d54a7b1e8647b316ac81e3173c8b2971b6579772d1da7b"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856065"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.linux-x64-musl-baseline"]
+checksum = "sha256:9244661b7905c52df1d54a7b1e8647b316ac81e3173c8b2971b6579772d1da7b"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856065"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.macos-arm64"]
+checksum = "sha256:ea489bb64aa1b90edbe32b263e8f7ecc9da0e0fda38e200aa7efdb3c436b6e34"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856062"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.macos-x64"]
+checksum = "sha256:e8fc0d1a0bedfd26ba4d96267eab0c93bdf5436a73803be94551af1bff776c1e"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856063"
+
+[tools."github:zenbu-labs/terminal-browser"."platforms.macos-x64-baseline"]
+checksum = "sha256:e8fc0d1a0bedfd26ba4d96267eab0c93bdf5436a73803be94551af1bff776c1e"
+checksum_source = "mise-versions"
+url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v0.19.0/terminal-browser-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/zenbu-labs/terminal-browser/releases/assets/847856063"
+
 [[tools.gitleaks]]
 version = "8.30.1"
 backend = "aqua:gitleaks/gitleaks"
@@ -9034,10 +9091,6 @@ url_api = "https://api.github.com/repos/earendil-works/pi/releases/assets/867551
 [[tools."pipx:algokit"]]
 version = "2.10.2"
 backend = "pipx:algokit"
-
-[[tools."pipx:freehand-ai"]]
-version = "0.1.2"
-backend = "pipx:freehand-ai"
 
 [[tools."pipx:neovim-remote"]]
 version = "2.5.1"
