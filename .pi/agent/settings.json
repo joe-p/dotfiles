@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.6.0",
+  "lastChangelogVersion": "1.10.0",
   "defaultProvider": "model-proxy",
   "defaultModel": "openrouter/deepseek/deepseek-v4.1-flash-1214",
   "defaultThinkingLevel": "high",
