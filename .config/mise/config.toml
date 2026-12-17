@@ -50,6 +50,7 @@ pi = { version = "latest", lazy = true }
 "pipx:freehand-ai" = "0.1.2"
 agy = "latest"
 "go:github.com/joe-p/algorand-cli-go/cmd/algorand" = "0.3.0"
+"github:qu8n/mddog" = "latest"
 
 [settings]
 lockfile = true

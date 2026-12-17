@@ -8240,6 +8240,63 @@ url = "https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_windows_
 url_api = "https://api.github.com/repos/cli/cli/releases/assets/679195750"
 provenance = "github-attestations"
 
+[[tools."github:qu8n/mddog"]]
+version = "1.15.0"
+backend = "github:qu8n/mddog"
+
+[tools."github:qu8n/mddog"."platforms.linux-arm64"]
+checksum = "sha256:38528d5573f994d04699b333986758ab274a914878b93b90966143281a08fe7b"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516475"
+
+[tools."github:qu8n/mddog"."platforms.linux-arm64-musl"]
+checksum = "sha256:38528d5573f994d04699b333986758ab274a914878b93b90966143281a08fe7b"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516475"
+
+[tools."github:qu8n/mddog"."platforms.linux-x64"]
+checksum = "sha256:fdad53978ed22009b38019e651cfc146427535acb4cd22b32acef092d92f4773"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516471"
+
+[tools."github:qu8n/mddog"."platforms.linux-x64-baseline"]
+checksum = "sha256:fdad53978ed22009b38019e651cfc146427535acb4cd22b32acef092d92f4773"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516471"
+
+[tools."github:qu8n/mddog"."platforms.linux-x64-musl"]
+checksum = "sha256:fdad53978ed22009b38019e651cfc146427535acb4cd22b32acef092d92f4773"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516471"
+
+[tools."github:qu8n/mddog"."platforms.linux-x64-musl-baseline"]
+checksum = "sha256:fdad53978ed22009b38019e651cfc146427535acb4cd22b32acef092d92f4773"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516471"
+
+[tools."github:qu8n/mddog"."platforms.macos-arm64"]
+checksum = "sha256:5af240b76f4b81aea520358cef90da20996007e5d4e71b0808c16805dffef9c6"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-macos-arm64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516468"
+
+[tools."github:qu8n/mddog"."platforms.macos-x64"]
+checksum = "sha256:34dae30e8cecca2ce23471b3ce883edcbd8b347a327fa1702b62f4d10e5ac2b2"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-macos-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516474"
+
+[tools."github:qu8n/mddog"."platforms.macos-x64-baseline"]
+checksum = "sha256:34dae30e8cecca2ce23471b3ce883edcbd8b347a327fa1702b62f4d10e5ac2b2"
+checksum_source = "mise-versions"
+url = "https://github.com/qu8n/mddog/releases/download/v1.15.0/mdd-macos-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/qu8n/mddog/releases/assets/858516474"
+
 [[tools.gitleaks]]
 version = "8.30.1"
 backend = "aqua:gitleaks/gitleaks"
