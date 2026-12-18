@@ -50,3 +50,17 @@ sh ./mise-install.sh
 
 # Initialize submodules (e.g. the pure prompt)
 git --git-dir="$HOME/.dotfiles" --work-tree="$HOME" submodule update --init --recursive
+
+#########################
+# Configure AppArmor for agy
+#########################
+sudo tee /etc/apparmor.d/agy <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile agy $HOME/.local/share/mise/installs/agy/*/antigravity flags=(unconfined) {
+  userns,
+}
+EOF
+
+sudo apparmor_parser -r /etc/apparmor.d/agy
