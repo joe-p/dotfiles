@@ -5,7 +5,12 @@ set -eux
 #########################
 # Install apt packages
 #########################
+export DEBIAN_FRONTEND=noninteractive 
+export NEEDRESTART_MODE=a 
+export APT_LISTCHANGES_FRONTEND=none
+
 sudo apt-get update
+sudo apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade
 sudo apt-get install -y zsh build-essential libc++-dev libc++abi-dev zlib1g-dev libzstd-dev pkg-config libssl-dev
 sudo chsh -s /bin/zsh $USER
 
