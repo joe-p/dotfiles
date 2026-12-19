@@ -125,10 +125,6 @@
       "src": "https://github.com/nvim-treesitter/nvim-treesitter",
       "version": "'main'"
     },
-    "opencode.nvim": {
-      "rev": "963e3af7e4ea205891637740ae42f4efa7dbd52b",
-      "src": "https://github.com/sudo-tee/opencode.nvim"
-    },
     "pi-agent.nvim": {
       "rev": "a2b6fb09e1e961c0cbb162afe2e3fd2fcce39284",
       "src": "https://github.com/joe-p/pi-agent.nvim"
