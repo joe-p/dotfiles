@@ -8,6 +8,7 @@
   "license": "ISC",
   "packageManager": "pnpm@10.22.0",
   "dependencies": {
+    "pi-subagents": "0.90.0",
     "pi-web-access": "0.45.0"
   },
   "devDependencies": {
