@@ -9068,13 +9068,6 @@ backend = "npm:@vtsls/language-server"
 version = "1.7.4"
 backend = "npm:skills"
 
-[[tools.opencode]]
-version = "2.2.2"
-backend = "npm:@opencode/cli"
-
-[tools.opencode.options]
-allow_builds = '["@opencode/cli"]'
-
 [[tools.pi]]
 version = "1.10.0"
 backend = "aqua:earendil-works/pi"
