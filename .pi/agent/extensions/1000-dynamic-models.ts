@@ -101,6 +101,10 @@ interface DynamicProviderDefinition {
 }
 
 const catalogCaches = new Map<string, CatalogCache>();
+// Pi runs a provider refresh as the process starts. Persisted checkedAt values
+// can still be fresh from an earlier run, so make the first network-enabled
+// refresh in this process bypass the cache TTL and always hit the endpoint.
+const startupNetworkRefreshes = new Set<string>();
 
 // Pi caches the extension factory per cwd, so this module is only imported once and
 // its top-level state survives session replacement (/new, /fork, resume, reload).
@@ -740,17 +744,20 @@ function createRefreshModels(provider: DynamicProviderDefinition) {
 
     const now = Date.now();
     const cached = catalogCaches.get(provider.id);
+    const startupRefresh = !startupNetworkRefreshes.has(provider.id);
     const cacheIsFresh =
       cached !== undefined &&
       cached.baseUrl === baseUrl &&
       now - cached.checkedAt < CATALOG_TTL_MS;
-    if (!context.force && cacheIsFresh) {
+    if (!context.force && !startupRefresh && cacheIsFresh) {
       return cached.models;
     }
 
     if (!context.allowNetwork || context.signal.aborted) {
       return cached?.models ?? stored;
     }
+
+    startupNetworkRefreshes.add(provider.id);
 
     const credential =
       context.credential ??
@@ -840,6 +847,7 @@ function syncProviders(pi: ExtensionAPI): string[] {
     pi.unregisterProvider(id);
     registeredProviders.delete(id);
     catalogCaches.delete(id);
+    startupNetworkRefreshes.delete(id);
     log(`Unregistered ${id}: dynamicModels is no longer enabled`);
   }
 
