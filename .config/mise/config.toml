@@ -43,7 +43,7 @@ gh = { version = "latest", lazy = true }
 markdownlint-cli2 = { version = "latest", lazy = true }
 prettier = { version = "latest", lazy = true }
 "npm:skills" = { version = "latest", lazy = true, lazy_bins = ["skills"] }
-pi = { version = "latest", lazy = true }
+pi = { version = "latest", lazy = true, postinstall = { run = 'pnpm --dir "$HOME/.pi/agent/extensions" install --frozen-lockfile' } }
 "cargo:circom-lsp" = { version = "0.1.3", lazy = true, lazy_bins = ["circom-lsp"] }
 "pipx:algokit" = { version = "latest", lazy = true, lazy_bins = ["algokit"] }
 agy = { version = "latest", lazy = true }
