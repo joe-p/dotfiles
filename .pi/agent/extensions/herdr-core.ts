@@ -4,9 +4,9 @@
  * Talks to herdr-core through the `hc` CLI with JSON output, so it inherits
  * the user's core socket, machines, relays, and configuration.
  *
- * Spawned agents are top-level siblings (--no-parent) with a herdr.space
- * label. They run independently of the current Pi session and outlive it;
- * Herdr adopts them into the given space when its window is open.
+ * Spawned agents are siblings of the current Pi terminal: they share its
+ * parent, or are top-level when Pi is top-level. They run independently of
+ * the current Pi session and outlive it.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -136,10 +136,6 @@ const ReadParams = Type.Object({
 });
 
 const SpawnParams = Type.Object({
-  space: Type.String({
-    description:
-      "Herdr space id (for example sp...). For a space on another machine use machine/sp...; only the local id is written to the label.",
-  }),
   name: Type.Optional(
     Type.String({
       description: "Unique terminal name: 1-32 characters of a-z 0-9 - _ .",
@@ -183,7 +179,7 @@ const SpawnParams = Type.Object({
   ),
   machine: Type.Optional(
     Type.String({
-      description: "Run on another herdr machine (hc --on). Derived from machine/sp... when present.",
+      description: "Run on another herdr machine (hc --on).",
     }),
   ),
 });
@@ -316,35 +312,36 @@ function matchesStatus(row: HerdrSession, filter: string): boolean {
   return (row.status ?? "").toLowerCase() === status;
 }
 
-function splitSpace(
-  space: string,
-  machineInput: string | undefined,
-): { spaceId: string; machine: string | undefined } {
-  const raw = space.trim();
-  if (!raw) {
-    throw new Error("space is required: pass a Herdr space id (for example sp...).");
-  }
-  if (/\s/.test(raw)) {
-    throw new Error("space must be a single Herdr space id without whitespace.");
-  }
+interface SiblingInfo {
+  current?: string;
+  parent?: string;
+}
 
-  let machine = machineInput?.trim() || undefined;
-  let spaceId = raw;
-  const slash = raw.indexOf("/");
-  if (slash !== -1) {
-    const prefix = raw.slice(0, slash);
-    const rest = raw.slice(slash + 1);
-    if (!prefix || !rest || rest.includes("/")) {
-      throw new Error("space must be a space id or machine/space-id.");
-    }
-    if (machine && machine !== prefix) {
-      throw new Error(`space prefix "${prefix}" conflicts with machine "${machine}".`);
-    }
-    machine = prefix;
-    spaceId = rest;
+/**
+ * Find the current Pi terminal's parent so a spawned terminal can be created as
+ * its sibling. When Pi is not running inside a herdr terminal (or lookup fails),
+ * there is no sibling parent to inherit and the spawn falls back to top-level.
+ */
+async function resolveSiblingParent(
+  pi: ExtensionAPI,
+  options: { signal?: AbortSignal; cwd?: string },
+): Promise<SiblingInfo> {
+  const current = process.env.HC_TERMINAL_ID?.trim() || undefined;
+  if (!current) return {};
+  try {
+    const row = await runHcJson<HerdrSession>(
+      pi,
+      ["get", "--json", "--", current],
+      options,
+    );
+    const parent =
+      typeof row.parent === "string" && row.parent.trim()
+        ? row.parent.trim()
+        : undefined;
+    return { current, parent };
+  } catch {
+    return { current };
   }
-
-  return { spaceId, machine };
 }
 
 interface Launch {
@@ -609,30 +606,31 @@ export default function (pi: ExtensionAPI) {
     name: "herdr_spawn",
     label: "Spawn Herdr Agent",
     description:
-      "Spawn a new top-level agent in herdr-core attached to a Herdr space via a herdr.space label. The terminal has no parent, so it outlives this Pi session; Herdr adopts it into that space as a new tab when open. Launch an agent preset (pi, claude, antigravity, codex), custom argv, or a herdr template. Requires an exact Herdr space id.",
+      "Spawn a new agent in herdr-core as a sibling of the current Pi terminal (same parent, or top-level when Pi is top-level). The terminal is independent of this Pi session and outlives it. Launch an agent preset (pi, claude, antigravity, codex), custom argv, or a herdr template.",
     promptSnippet:
-      "Spawn an independent agent in herdr-core attached to a Herdr space.",
+      "Spawn an agent in herdr-core as a sibling of this Pi session.",
     promptGuidelines: [
-      "Use herdr_spawn only when the user asks to start a new agent; space must be an exact Herdr space id (or machine/space-id).",
+      "Use herdr_spawn only when the user asks to start a new agent.",
       "After herdr_spawn, use herdr_read on the returned address to check the new agent; if first_message was not sent, read before retrying.",
     ],
     parameters: SpawnParams,
 
     async execute(_toolCallId, params: SpawnInput, signal, _onUpdate, ctx) {
-      const { spaceId, machine } = splitSpace(params.space, params.machine);
+      const machine = params.machine?.trim() || undefined;
       const launch = resolveLaunch(params, { resolveLocalCommands: !machine });
+      const sibling = machine
+        ? {}
+        : await resolveSiblingParent(pi, { signal, cwd: ctx.cwd });
 
       const name = params.name?.trim() || undefined;
       const cwd = params.cwd?.trim() || undefined;
 
-      const args = [
-        "run",
-        "--bg",
-        "--json",
-        "--no-parent",
-        "--label",
-        `herdr.space=${spaceId}`,
-      ];
+      const args = ["run", "--bg", "--json"];
+      if (sibling.parent) {
+        args.push("--parent", sibling.parent);
+      } else {
+        args.push("--no-parent");
+      }
       if (name) args.push("--name", name);
       if (cwd) args.push("--cwd", cwd);
       if (machine) args.push("--on", machine);
@@ -650,14 +648,13 @@ export default function (pi: ExtensionAPI) {
         `agent=${result.agent ?? launch.label}`,
       ];
       if (result.name) summary.push(`name=${result.name}`);
-      summary.push(`space=${spaceId}`);
       if (machine) summary.push(`machine=${machine}`);
       if (result.cwd) summary.push(`cwd=${result.cwd}`);
 
       const lines = [
-        `Spawned ${launch.label} as ${address} in Herdr space ${spaceId}${
-          machine ? ` on ${machine}` : ""
-        }.`,
+        `Spawned ${launch.label} as ${address}${
+          sibling.current ? ` (sibling of ${sibling.current})` : ""
+        }${machine ? ` on ${machine}` : ""}.`,
         summary.join("  "),
       ];
 
@@ -679,8 +676,9 @@ export default function (pi: ExtensionAPI) {
       return {
         content: [{ type: "text", text: lines.join("\n") }],
         details: {
-          space: spaceId,
           machine: machine ?? null,
+          siblingOf: sibling.current ?? null,
+          parent: sibling.parent ?? null,
           terminal: result,
         },
       };
