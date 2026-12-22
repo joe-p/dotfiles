@@ -14,14 +14,18 @@ There should be no subagents running in parallel.
 # Before starting
 
 - Check local branches, worktrees and recent commits for existing work on the same problem. If there is any, tell the user before redoing it.
-- Build a compact **briefing pack** for the task (relevant file paths, key symbols, base commit SHA, and relevant test/lint commands) so subagents do not have to re-explore the repository. Delegate broad exploration to a read-only subagent rather than reading many full files into the orchestrator's own context.
+- Build a compact **briefing pack** for the task (relevant file paths, key symbols, base/head commit SHA, changed files, and relevant test/lint commands) so subagents do not have to re-explore the repository. Delegate broad exploration to a read-only subagent rather than reading many full files into the orchestrator's own context.
+- Save the exact diff to a temporary file (for example `git diff <base>..HEAD > /tmp/<slug>.diff`) and include its path in the briefing pack. Reviewers should inspect that diff first; if a reviewer has no shell access, it must read the saved diff instead of reconstructing it by reading whole files.
+- Keep orchestrator context lean. Redirect verbose commands (builds, tests, large Maven downloads, Cucumber output) to a temporary log and surface only a concise summary such as `grep -E 'Tests run:|BUILD|ERROR|FAIL' /tmp/run.log | tail -20`. Do not read full large diffs, logs, or source files into the orchestrator's context when a path or targeted excerpt will do. Batch independent shell inspections where practical.
 
 # Loop & Reuse Strategy
 
 - **Resume the existing Implementer** for fix-up rounds instead of spawning a cold subagent every time. Only spawn a fresh implementer if its context has grown bloated/derailed or the fix requires a fundamentally different approach.
-- **Verify fixes incrementally with the same Reviewer**: Pass the exact commit range (`git diff <base>..HEAD`) to the first reviewer. After the implementer commits fixes, resume that same reviewer to inspect the delta (`git show <fix-sha>`) until its findings are resolved.
-- **Single fresh final review**: If fixes were made after the initial review, once the existing reviewer has no remaining findings, spawn one fresh-context reviewer for an unbiased final pass over `git diff <base>..HEAD` (skip if the first reviewer already returned `NO_ISSUES`).
+- **Verify fixes incrementally with the same Reviewer**: Pass the exact commit range (`git diff <base>..HEAD`) or saved diff path to the first reviewer. After the implementer commits fixes, resume that same reviewer to inspect the delta (`git show <fix-sha>` or a saved fix diff) until its findings are resolved.
+- **Avoid expensive resumes for tiny deltas**: Resume the existing reviewer only while its context remains compact. If a reviewer has accumulated a very large context (for example, after broad exploration or many turns), verify small cosmetic deltas directly as the orchestrator or use a compact delta-only reviewer given only the fix diff and prior findings, rather than resuming the large session.
+- **Single fresh final review**: Do not spawn the fresh final reviewer until the existing reviewer has no remaining findings and no further behavior/test changes are expected. Then spawn one fresh-context reviewer for an unbiased final pass over `git diff <base>..HEAD` (skip if the first reviewer already returned `NO_ISSUES`). If the fresh reviewer reports only cosmetic `minor`/`nit` issues, fix them and verify with that same reviewer or directly as orchestrator; do not spawn a second fresh reviewer unless a `blocker`/`major` behavior change was made or the user explicitly requires a fresh review on the new HEAD.
 - **Severity gate**: Only require a fresh review pass after fixes that change behavior, logic, or tests (`blocker` / `major`). After purely cosmetic fixes (`minor` / `nit` such as wording, comments, or formatting), verify the small `git show` diff directly as the orchestrator (or via the current reviewer) without spawning another fresh reviewer.
+- **Right-size verification effort**: If the harness supports per-subagent model/thinking settings, use a lower thinking level for delta-only or purely mechanical verification and reserve high reasoning for substantive diff review.
 
 # Roles
 
@@ -29,7 +33,8 @@ There should be no subagents running in parallel.
 
 ### Their Role
 
-- Before committing, run targeted tests, linters, and formatters for the touched packages and inspect your own `git diff` to catch mechanical mistakes early.
+- Before committing, run targeted tests, linters, and formatters for the touched packages and inspect your own `git diff` to catch mechanical mistakes early. Redirect verbose test output to a log and report only the summary.
+- Run the full test suite once after behavior-changing fixes are complete (or when cross-cutting changes require it), not after every cosmetic fix cycle.
 - After making the changes, make a detailed unsigned commit (`--no-gpg-sign`).
 - Return a concise structured summary: commit SHA, 1-line summary per changed file, exact verification commands run with pass/fail status, and any unexpected discoveries. Do not paste diffs or full test logs.
 
@@ -43,8 +48,9 @@ There should be no subagents running in parallel.
 ### Their Role
 
 - Do not modify repository files. Bubble up all found issues to the orchestrator to be fixed by the implementer if deemed fit.
+- Read the saved diff and briefing pack first, and focus on the changed hunks and directly referenced code. Do not audit unrelated files or external reference implementations unless you have a specific suspected bug that requires it. Prefer targeted `grep` and `read` with `offset`/`limit` over full reads of large files/tests, and avoid re-reading the same file. Stop exploring once the diff and directly referenced helpers are covered; return `NO_ISSUES` if no concrete issue is found.
 - When you suspect a bug, verify or reproduce it before reporting it if feasible, so the orchestrator does not need a separate subagent just to test the claim.
-- Return either `NO_ISSUES` or a numbered list where each item has: severity (`blocker | major | minor | nit`), `file:line`, concrete reasoning or reproduction evidence, and suggested fix.
+- Return either `NO_ISSUES` or a compact numbered list where each item has: severity (`blocker | major | minor | nit`), `file:line`, concrete reasoning or reproduction evidence, and suggested fix. Do not restate areas you found correct unless useful to explain a finding.
 
 ### Your Role
 
