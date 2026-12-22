@@ -16,6 +16,10 @@
 !.config/git/
 !.config/git/**
 
+!.local/
+!.local/bin/
+!.local/bin/git-resign
+
 # ~/.config
 !.config/
 !.config/lazygit/

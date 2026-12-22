@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Re-sign unsigned commits authored by you, from the earliest one through HEAD.
+# Usage: git resign [base | --root]   (defaults to commits after @{upstream})
+# Rewrites the current branch from the earliest matching commit through HEAD;
+# all rewritten descendants are signed (changing a parent invalidates old signatures).
+
+set -u
+
+if [ "$#" -gt 1 ]; then
+    echo "usage: git-resign [base | --root]" >&2
+    exit 2
+fi
+
+base=${1:-}
+root_search=0
+
+email=$(git config user.email 2>/dev/null) || {
+    echo "git-resign: user.email is not configured" >&2
+    exit 1
+}
+if [ -z "$email" ]; then
+    echo "git-resign: user.email is not configured" >&2
+    exit 1
+fi
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "git-resign: not inside a git work tree" >&2
+    exit 1
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "git-resign: working tree has uncommitted changes; commit or stash them first" >&2
+    exit 1
+fi
+
+if [ "$base" = "--root" ]; then
+    root_search=1
+    base=''
+elif [ -z "$base" ]; then
+    if ! base=$(git rev-parse --verify --quiet '@{upstream}'); then
+        echo "git-resign: no upstream configured for this branch; pass a base revision (e.g. git-resign HEAD~5) or --root" >&2
+        exit 1
+    fi
+fi
+
+log_args=()
+target_desc=''
+if [ "$root_search" -eq 1 ]; then
+    log_args=(HEAD)
+    target_desc='all commits'
+else
+    if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+        echo "git-resign: invalid base revision: $base" >&2
+        exit 1
+    fi
+    if ! git merge-base --is-ancestor "$base" HEAD; then
+        echo "git-resign: $base is not an ancestor of HEAD" >&2
+        exit 1
+    fi
+    log_args=("${base}..HEAD")
+    target_desc="${base}..HEAD"
+fi
+
+email_lc=$(printf '%s' "$email" | tr '[:upper:]' '[:lower:]')
+earliest=''
+sha=''
+sig=''
+author_email=''
+while IFS=$'\x1f' read -r sha sig author_email; do
+    author_lc=$(printf '%s' "$author_email" | tr '[:upper:]' '[:lower:]')
+    if [ "$sig" = "N" ] && [ "$author_lc" = "$email_lc" ]; then
+        earliest=$sha
+        break
+    fi
+done < <(git log --reverse --no-show-signature \
+    --format='%H%x1f%G?%x1f%ae' "${log_args[@]}")
+
+if [ -z "$earliest" ]; then
+    printf 'git-resign: no unsigned commits authored by %s in %s\n' "$email" "$target_desc"
+    exit 0
+fi
+
+root_range=0
+rewrite_base=''
+if git rev-parse --verify --quiet "${earliest}^" >/dev/null; then
+    rewrite_base="${earliest}^"
+    count=$(git rev-list --count "${rewrite_base}..HEAD")
+    merge_count=$(git rev-list --count --merges "${rewrite_base}..HEAD")
+else
+    root_range=1
+    count=$(git rev-list --count HEAD)
+    merge_count=$(git rev-list --count --merges HEAD)
+fi
+
+rebase_args=(--force-rebase --gpg-sign)
+if [ "$merge_count" -gt 0 ]; then
+    rebase_args+=(--rebase-merges)
+fi
+if [ "$root_range" -eq 1 ]; then
+    rebase_args+=(--root)
+else
+    rebase_args+=("$rewrite_base")
+fi
+
+printf 'git-resign: re-signing %s commit(s) from %s to HEAD\n' "$count" "${rewrite_base:-the root}"
+if ! git rebase "${rebase_args[@]}"; then
+    echo "git-resign: rebase failed; resolve conflicts and run 'git rebase --continue', or abort with 'git rebase --abort'" >&2
+    exit 1
+fi
+
+printf 'git-resign: done; HEAD is now %s\n' "$(git rev-parse --short HEAD)"
