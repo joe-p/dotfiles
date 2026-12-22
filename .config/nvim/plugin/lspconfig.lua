@@ -10,6 +10,7 @@ vim.api.nvim_create_autocmd('LspAttach', {
     map('<leader>cr', vim.lsp.buf.rename, '[R]ename')
     map('<leader>ca', vim.lsp.buf.code_action, '[C]ode [A]ction', { 'n', 'x' })
     map('gD', vim.lsp.buf.declaration, '[G]oto [D]eclaration')
+    map('K', vim.lsp.buf.hover, 'LSP hover')
 
     local client = vim.lsp.get_client_by_id(event.data.client_id)
     if client and client.server_capabilities.inlayHintProvider then
@@ -44,17 +45,6 @@ vim.lsp.config('rust_analyzer', {
         closureCaptureHints = {
           enable = true,
         },
-      },
-    },
-  },
-})
-
-vim.lsp.config('basedpyright', {
-  settings = {
-    basedpyright = {
-      analysis = {
-        typeCheckingMode = 'basic',
-        autoImportCompletions = true,
       },
     },
   },
@@ -111,6 +101,40 @@ vim.lsp.config('vtsls', {
   },
 })
 
+-- Resolve a server binary from the project's (or uv workspace's) `.venv/bin`, falling back to PATH.
+local function venv_bin(exe, start)
+  local venv = vim.fs.find('.venv', { upward = true, path = start, type = 'directory' })[1]
+  if venv then
+    local candidate = vim.fs.joinpath(venv, 'bin', exe)
+    if vim.fn.executable(candidate) == 1 then
+      return candidate
+    end
+  end
+  return exe
+end
+
+local function venv_server_cmd(exe)
+  return function(dispatchers, config)
+    local cwd = config.root_dir or vim.fs.dirname(vim.api.nvim_buf_get_name(0))
+    return vim.lsp.rpc.start({ venv_bin(exe, cwd), 'server' }, dispatchers, {
+      cwd = cwd,
+      env = config.cmd_env,
+    })
+  end
+end
+
+vim.lsp.config('ty', {
+  cmd = venv_server_cmd 'ty',
+  init_options = {
+    -- Let ty discover uv workspaces/projects (needs uv >= 0.13.2).
+    experimental = { useUv = 'on' },
+  },
+})
+
+vim.lsp.config('ruff', {
+  cmd = venv_server_cmd 'ruff',
+})
+
 local enabled_lsps = {
   'lua_ls',
   'gopls',
@@ -126,6 +150,8 @@ local enabled_lsps = {
   'kotlin_lsp',
   'denols',
   'typos_lsp',
+  'ty',
+  'ruff',
 }
 
 for _, lsp in ipairs(enabled_lsps) do
