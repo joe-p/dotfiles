@@ -9,9 +9,12 @@ Each subagent should be given the context of the original problem plus any addit
 
 Keep spawning implementers and reviewers until reviews find no issues that should be fixed within this session/branch. Let the user know of any issues you deferred.
 
+There should be no subagents running in parallel.
+
 # Before starting
 
 - Check local branches, worktrees and recent commits for existing work on the same problem. If there is any, tell the user before redoing it.
+- Understand the current repository to avoid each subagent having to fully explore it themselves
 
 # Roles
 
