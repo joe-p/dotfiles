@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Delegate a hook to the repository's own .git/hooks/<name>.
+# This preserves local hooks when core.hooksPath is set globally.
+
+set -u
+
+hook_name=$(basename -- "$0")
+
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+  common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+  case "$common_dir" in
+    /*) ;;
+    *) common_dir="$(pwd)/$common_dir" ;;
+  esac
+}
+
+local_hook="$common_dir/hooks/$hook_name"
+
+if [ -x "$local_hook" ] && [ ! "$local_hook" -ef "$0" ]; then
+  exec "$local_hook" "$@"
+fi
+
+exit 0

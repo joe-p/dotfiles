@@ -30,3 +30,5 @@
 	dft = !git -c diff.external=difft --no-pager diff
 [init]
 	defaultBranch = main
+[core]
+	hooksPath = ~/.config/git/hooks
