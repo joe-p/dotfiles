@@ -20,6 +20,9 @@
 !.local/bin/
 !.local/bin/git-resign
 
+!.claude/
+!.claude/settings.json
+
 # ~/.config
 !.config/
 !.config/lazygit/
