@@ -51,6 +51,30 @@ agy = { version = "latest", lazy = true }
 "github:qu8n/mddog" = { version = "latest", lazy = true, lazy_bins = ["mdd"] }
 "github:zenbu-labs/terminal-browser" = { version = "latest", lazy = true, lazy_bins = ["terminal-browser"] }
 
+[wrappers.claude]
+command = "claude"
+env = {
+  GIT_CONFIG_COUNT = "1",
+  GIT_CONFIG_KEY_0 = "commit.gpgsign",
+  GIT_CONFIG_VALUE_0 = "false",
+}
+
+[wrappers.agy]
+command = "agy"
+env = {
+  GIT_CONFIG_COUNT = "1",
+  GIT_CONFIG_KEY_0 = "commit.gpgsign",
+  GIT_CONFIG_VALUE_0 = "false",
+}
+
+[wrappers.pi]
+command = "pi"
+env = {
+  GIT_CONFIG_COUNT = "1",
+  GIT_CONFIG_KEY_0 = "commit.gpgsign",
+  GIT_CONFIG_VALUE_0 = "false",
+}
+
 [settings]
 lockfile = true
 minimum_release_age = "7d"
