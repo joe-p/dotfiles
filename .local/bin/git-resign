@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Re-sign unsigned commits authored by you, from the earliest one through HEAD.
 # Usage: git resign [base | --root]   (defaults to commits after @{upstream})
-# Rewrites the current branch from the earliest matching commit through HEAD;
-# all rewritten descendants are signed (changing a parent invalidates old signatures).
+# Rewrites commit objects from the earliest matching commit through HEAD without
+# replaying patches or re-running merges, so existing trees and merge resolutions
+# are preserved. Only rewritten commits authored by you are signed (changing a
+# parent invalidates old signatures, so descendants by other authors are rewritten
+# unsigned).
 
 set -u
 
@@ -80,32 +83,127 @@ if [ -z "$earliest" ]; then
     exit 0
 fi
 
-root_range=0
 rewrite_base=''
 if git rev-parse --verify --quiet "${earliest}^" >/dev/null; then
     rewrite_base="${earliest}^"
-    count=$(git rev-list --count "${rewrite_base}..HEAD")
-    merge_count=$(git rev-list --count --merges "${rewrite_base}..HEAD")
+    range_args=("${rewrite_base}..HEAD")
 else
-    root_range=1
-    count=$(git rev-list --count HEAD)
-    merge_count=$(git rev-list --count --merges HEAD)
+    range_args=(HEAD)
 fi
 
-rebase_args=(--force-rebase --gpg-sign)
-if [ "$merge_count" -gt 0 ]; then
-    rebase_args+=(--rebase-merges)
-fi
-if [ "$root_range" -eq 1 ]; then
-    rebase_args+=(--root)
-else
-    rebase_args+=("$rewrite_base")
-fi
+mapfile -t commits < <(git rev-list --reverse --topo-order "${range_args[@]}")
+count=${#commits[@]}
 
-printf 'git-resign: re-signing %s commit(s) from %s to HEAD\n' "$count" "${rewrite_base:-the root}"
-if ! git rebase "${rebase_args[@]}"; then
-    echo "git-resign: rebase failed; resolve conflicts and run 'git rebase --continue', or abort with 'git rebase --abort'" >&2
+printf 'git-resign: rewriting %s commit(s) from %s to HEAD; signing commits authored by %s\n' "$count" "${rewrite_base:-the root}" "$email"
+
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/git-resign.XXXXXX") || {
+    echo "git-resign: could not create a temporary directory" >&2
+    exit 1
+}
+trap 'rm -rf "$tmpdir"' EXIT
+rawfile="$tmpdir/commit"
+msgfile="$tmpdir/message"
+
+declare -A rewritten=()
+signed_count=0
+
+for orig in "${commits[@]}"; do
+    if ! meta=$(git log -1 --no-show-signature \
+        --format='%T%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%cn%x1f%ce%x1f%cd' \
+        --date=raw "$orig"); then
+        echo "git-resign: could not read commit $orig; branch left unchanged" >&2
+        exit 1
+    fi
+    IFS=$'\x1f' read -r tree parents_field author_name author_email author_date \
+        committer_name committer_email committer_date <<< "$meta"
+
+    if ! git cat-file commit "$orig" > "$rawfile"; then
+        echo "git-resign: could not read commit $orig; branch left unchanged" >&2
+        exit 1
+    fi
+
+    parents=()
+    if [ -n "$parents_field" ]; then
+        read -r -a parents <<< "$parents_field"
+    fi
+    parent_args=()
+    parents_changed=0
+    for parent in "${parents[@]}"; do
+        new_parent="$parent"
+        if [ -n "${rewritten[$parent]+x}" ]; then
+            new_parent="${rewritten[$parent]}"
+        fi
+        if [ "$new_parent" != "$parent" ]; then
+            parents_changed=1
+        fi
+        parent_args+=(-p "$new_parent")
+    done
+
+    author_lc=$(printf '%s' "$author_email" | tr '[:upper:]' '[:lower:]')
+    if [ "$parents_changed" -eq 0 ]; then
+        if [ "$author_lc" != "$email_lc" ] || grep -q '^gpgsig' "$rawfile"; then
+            # Nothing about this commit has to change: keep it (and its signature) as-is.
+            rewritten[$orig]=$orig
+            continue
+        fi
+    fi
+
+    encoding=$(sed -n '1,/^$/s/^encoding //p' "$rawfile" | head -n 1)
+    sed '1,/^$/d' "$rawfile" > "$msgfile"
+
+    commit_cmd=(git)
+    if [ -n "$encoding" ]; then
+        commit_cmd+=(-c "i18n.commitEncoding=$encoding")
+    fi
+    commit_cmd+=(commit-tree "$tree")
+    commit_cmd+=("${parent_args[@]}")
+
+    sign_commit=0
+    if [ "$author_lc" = "$email_lc" ]; then
+        commit_cmd+=(-S)
+        sign_commit=1
+    else
+        commit_cmd+=(--no-gpg-sign)
+    fi
+    commit_cmd+=(-F "$msgfile")
+
+    if ! new=$(\
+        GIT_AUTHOR_NAME="$author_name" \
+        GIT_AUTHOR_EMAIL="$author_email" \
+        GIT_AUTHOR_DATE="$author_date" \
+        GIT_COMMITTER_NAME="$committer_name" \
+        GIT_COMMITTER_EMAIL="$committer_email" \
+        GIT_COMMITTER_DATE="$committer_date" \
+        "${commit_cmd[@]}"); then
+        if [ "$sign_commit" -eq 1 ]; then
+            echo "git-resign: failed to sign commit $orig; branch left unchanged" >&2
+        else
+            echo "git-resign: failed to rewrite commit $orig; branch left unchanged" >&2
+        fi
+        exit 1
+    fi
+
+    rewritten[$orig]=$new
+    if [ "$sign_commit" -eq 1 ]; then
+        signed_count=$((signed_count + 1))
+    fi
+done
+
+old_head=$(git rev-parse HEAD)
+new_head=${rewritten[$old_head]:-}
+if [ -z "$new_head" ]; then
+    echo "git-resign: HEAD was not rewritten; branch left unchanged" >&2
     exit 1
 fi
 
-printf 'git-resign: done; HEAD is now %s\n' "$(git rev-parse --short HEAD)"
+if ref=$(git symbolic-ref -q HEAD); then
+    update_ref="$ref"
+else
+    update_ref=HEAD
+fi
+if ! git update-ref -m 'git-resign: re-sign commits' "$update_ref" "$new_head" "$old_head"; then
+    echo "git-resign: could not update $update_ref; branch left unchanged" >&2
+    exit 1
+fi
+
+printf 'git-resign: done; signed %s commit(s); HEAD is now %s\n' "$signed_count" "$(git rev-parse --short HEAD)"
