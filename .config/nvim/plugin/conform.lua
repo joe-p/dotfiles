@@ -1,9 +1,14 @@
 vim.pack.add { 'https://github.com/stevearc/conform.nvim' }
 
 require('conform').setup {
+  formatters = {
+    ruff_format = {
+      command = require('conform.util').find_executable({ '.venv/bin/ruff' }, 'ruff'),
+    },
+  },
   formatters_by_ft = {
     lua = { 'stylua' },
-    python = { 'black' },
+    python = { 'ruff_format' },
     typescript = { 'prettier' },
     javascript = { 'prettier' },
     markdown = { 'markdownlint-cli2', 'prettier' },

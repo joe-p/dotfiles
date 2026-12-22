@@ -5,6 +5,14 @@ require 'autocmds'
 
 vim.treesitter.language.register('python', 'sage')
 
+-- Indent one level inside brackets and align the closing bracket with the opening line
+vim.g.python_indent = {
+  open_paren = 'shiftwidth()',
+  nested_paren = 'shiftwidth()',
+  continue = 'shiftwidth()',
+  closed_paren_align_last_line = false,
+}
+
 vim.api.nvim_create_autocmd('FileType', {
   pattern = { 'json', 'jsonc' },
   callback = function()

@@ -35,7 +35,10 @@ vim.api.nvim_create_autocmd('FileType', {
       end
 
       pcall(vim.treesitter.start, event.buf)
-      vim.bo.indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+      -- Treesitter indent misbehaves on incomplete Python, so keep the built-in indentexpr there
+      if lang ~= 'python' and vim.api.nvim_buf_is_valid(event.buf) then
+        vim.bo[event.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+      end
       vim.wo.foldexpr = 'v:lua.vim.treesitter.foldexpr()'
     end)
   end,
