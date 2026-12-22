@@ -6,3 +6,4 @@ auth.json
 sessions/
 .pnpm-store/
 web-search-cache/
+bin/
