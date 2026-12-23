@@ -2,6 +2,8 @@
 
 set -eux 
 
+sudo timedatectl set-timezone America/New_York
+
 #########################
 # Install apt packages
 #########################
