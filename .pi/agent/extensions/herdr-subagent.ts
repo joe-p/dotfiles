@@ -18,7 +18,8 @@ import { Type, type Static } from "typebox";
 const HC_TIMEOUT_MS = 30_000;
 const SPAWN_TIMEOUT_MS = 90_000;
 const WAIT_TIMEOUT_SECONDS = 1800;
-const WAIT_EXEC_TIMEOUT_MS = (WAIT_TIMEOUT_SECONDS + 60) * 1000;
+const WAIT_STARTUP_POLL_MS = 250;
+const WAIT_STATUS_GRACE_MS = 15_000;
 const MAX_RESPONSE_CHARS = 120_000;
 const READ_LINES = 100;
 
@@ -64,6 +65,19 @@ interface HerdrReadResult {
   how?: string;
   why?: string | null;
 }
+
+interface HerdrTerminalInfo {
+  address?: string;
+  state?: string;
+  status?: { app?: string; state?: string } | null;
+  turn?: number;
+  exit_code?: number | null;
+  signal?: number | null;
+  reason?: string | null;
+}
+
+// Status words a harness uses to report that the current turn is over.
+const TERMINAL_STATUS_WORDS = new Set(["done", "blocked", "error"]);
 
 const HerdrSubagentParams = Type.Object({
   harness: StringEnum(HARNESSES, {
@@ -280,6 +294,173 @@ async function readTerminal(
   }
 }
 
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Cancelled"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Wait until the spawned agent actually finishes its launch turn.
+ *
+ * `hc wait <address>` returns immediately when the terminal is idle, but a
+ * freshly spawned harness reports `status: idle` (turn 0) while it is still
+ * booting and before it has read its launch task. Treating that startup idle
+ * as completion made the tool return the boot screen instead of the answer.
+ *
+ * So: ignore idle until the agent has been seen working or has completed a
+ * turn (turn > 0); accept done/blocked/error or process exit as completion;
+ * and check the result file on every iteration.
+ */
+async function waitForSubagentTurn(
+  pi: ExtensionAPI,
+  address: string,
+  resultPath: string,
+  options: { signal?: AbortSignal; cwd?: string },
+): Promise<HerdrWaitResult> {
+  const deadline = Date.now() + WAIT_TIMEOUT_SECONDS * 1000;
+  const startedAt = Date.now();
+  let waitResult: HerdrWaitResult = {
+    terminal: address,
+    ended: false,
+    reason: "timeout",
+    status: null,
+    turn: 0,
+  };
+  let sawWorking = false;
+  let lastStatus: string | null = null;
+  let lastTurn = 0;
+
+  const settle = (update: Partial<HerdrWaitResult>): HerdrWaitResult => {
+    waitResult = { ...waitResult, ...update };
+    return waitResult;
+  };
+
+  while (Date.now() < deadline) {
+    if (readResultFile(resultPath) !== undefined) {
+      return settle({ ended: true, reason: "result_file" });
+    }
+
+    let info: HerdrTerminalInfo | undefined;
+    try {
+      info = await runHcJson<HerdrTerminalInfo>(
+        pi,
+        ["get", "--json", "--", address],
+        { signal: options.signal, cwd: options.cwd },
+      );
+    } catch {
+      info = undefined;
+    }
+
+    if (info) {
+      lastStatus = info.status?.state ?? lastStatus;
+      if (typeof info.turn === "number") lastTurn = info.turn;
+      if (
+        info.state === "finished" ||
+        info.exit_code != null ||
+        info.signal != null
+      ) {
+        return settle({
+          ended: true,
+          reason: info.reason ?? "exited",
+          status: lastStatus,
+          turn: lastTurn,
+          exit_code: info.exit_code ?? null,
+          signal: info.signal ?? null,
+        });
+      }
+    }
+    if (!lastStatus && Date.now() - startedAt < WAIT_STATUS_GRACE_MS) {
+      // The harness has not reported its OSC 7501 status yet (still booting,
+      // or a program that never reports one). Poll briefly instead of
+      // blocking in `hc wait` while the terminal looks like a plain program.
+      await sleep(WAIT_STARTUP_POLL_MS, options.signal);
+      continue;
+    }
+    if (info) {
+      if (lastStatus === "working") sawWorking = true;
+      if (lastStatus && TERMINAL_STATUS_WORDS.has(lastStatus)) {
+        return settle({
+          ended: true,
+          reason: "status",
+          status: lastStatus,
+          turn: lastTurn,
+        });
+      }
+      if (lastStatus === "idle") {
+        // Startup idle: no turn has run yet, so the agent has not read its
+        // launch task. Wait briefly and look again instead of returning.
+        if (!sawWorking && lastTurn === 0) {
+          await sleep(WAIT_STARTUP_POLL_MS, options.signal);
+          continue;
+        }
+        return settle({
+          ended: true,
+          reason: "status",
+          status: "idle",
+          turn: lastTurn,
+        });
+      }
+    }
+
+    // Working, or a program that reports no status: block until it stops,
+    // exits, or the remaining overall wait elapses.
+    const remainingSeconds = Math.max(
+      1,
+      Math.ceil((deadline - Date.now()) / 1000),
+    );
+    waitResult = await runHcJson<HerdrWaitResult>(
+      pi,
+      ["wait", "--json", "--timeout", String(remainingSeconds), "--", address],
+      {
+        signal: options.signal,
+        cwd: options.cwd,
+        timeout: (remainingSeconds + 60) * 1000,
+      },
+    );
+    if (readResultFile(resultPath) !== undefined) {
+      return settle({ ended: true, reason: "result_file" });
+    }
+
+    const status = waitResult.status ?? null;
+    if (status) lastStatus = status;
+    if (typeof waitResult.turn === "number") lastTurn = waitResult.turn;
+    if (status === "working") {
+      sawWorking = true;
+      continue;
+    }
+    if (waitResult.ended === false) {
+      // Timeout check-in, still running.
+      continue;
+    }
+    if (status && TERMINAL_STATUS_WORDS.has(status)) return waitResult;
+    if (status === "idle") {
+      if (!sawWorking && lastTurn === 0) {
+        // Startup idle returned immediately by hc wait; avoid a tight loop.
+        await sleep(WAIT_STARTUP_POLL_MS, options.signal);
+        continue;
+      }
+      return waitResult;
+    }
+    // Exit, blocked/error reported without a status word, or unknown: done.
+    return waitResult;
+  }
+
+  return waitResult;
+}
+
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "herdr_subagent",
@@ -405,18 +586,10 @@ export default function (pi: ExtensionAPI) {
         };
       }
 
-      const waitResult = await runHcJson<HerdrWaitResult>(
-        pi,
-        [
-          "wait",
-          "--json",
-          "--timeout",
-          String(WAIT_TIMEOUT_SECONDS),
-          "--",
-          address,
-        ],
-        { signal, cwd: ctx.cwd, timeout: WAIT_EXEC_TIMEOUT_MS },
-      );
+      const waitResult = await waitForSubagentTurn(pi, address, resultPath, {
+        signal,
+        cwd: ctx.cwd,
+      });
 
       const fileText = readResultFile(resultPath);
       let responseText: string | undefined;
