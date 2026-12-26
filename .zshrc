@@ -130,6 +130,12 @@ dcdu() {
     docker compose down "$@" && docker compose up -d && docker compose logs -f "$@" 
 }
 
+wt() {
+    wt_dir="$(realpath $PWD)-worktrees/$1"
+    git worktree add -b $1 $wt_dir $2
+    cd $wt_dir
+}
+
 sshtun() {
     emulate -L zsh
     setopt localoptions errreturn
