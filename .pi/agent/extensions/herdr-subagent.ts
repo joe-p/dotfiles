@@ -10,8 +10,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { Type, type Static } from "typebox";
 
@@ -109,6 +116,274 @@ const HerdrSubagentParams = Type.Object({
 
 type HerdrSubagentInput = Static<typeof HerdrSubagentParams>;
 
+interface UsageTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+}
+
+interface SubagentUsageBucket {
+  provider: string;
+  model: string;
+  usage: UsageTotals;
+}
+
+interface UsageWatch {
+  sessionDir: string;
+  address: string;
+  harness: Harness;
+  recorded: Map<string, UsageTotals>;
+  signature: string;
+  unchangedSince: number;
+}
+
+function finiteNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function createUsageTotals(): UsageTotals {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+}
+
+function usageBucketKey(provider: string, model: string): string {
+  return `${provider}\u0000${model}`;
+}
+
+function copyUsageTotals(usage: UsageTotals): UsageTotals {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    totalTokens: usage.totalTokens,
+    cost: { ...usage.cost },
+  };
+}
+
+function usageDelta(
+  full: UsageTotals,
+  previous: UsageTotals | undefined,
+): UsageTotals {
+  if (!previous) return copyUsageTotals(full);
+  const diff = (next: number, prev: number) => Math.max(0, next - prev);
+  return {
+    input: diff(full.input, previous.input),
+    output: diff(full.output, previous.output),
+    cacheRead: diff(full.cacheRead, previous.cacheRead),
+    cacheWrite: diff(full.cacheWrite, previous.cacheWrite),
+    totalTokens: diff(full.totalTokens, previous.totalTokens),
+    cost: {
+      input: diff(full.cost.input, previous.cost.input),
+      output: diff(full.cost.output, previous.cost.output),
+      cacheRead: diff(full.cost.cacheRead, previous.cost.cacheRead),
+      cacheWrite: diff(full.cost.cacheWrite, previous.cost.cacheWrite),
+      total: diff(full.cost.total, previous.cost.total),
+    },
+  };
+}
+
+function hasUsage(usage: UsageTotals): boolean {
+  return (
+    usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 ||
+    usage.totalTokens > 0 ||
+    usage.cost.total > 0
+  );
+}
+
+function sessionSignature(dir: string): string {
+  return findSessionFiles(dir)
+    .map((file) => {
+      try {
+        const stats = statSync(file);
+        return `${file}:${stats.size}:${stats.mtimeMs}`;
+      } catch {
+        return `${file}:missing`;
+      }
+    })
+    .join("|");
+}
+
+function addUsage(target: UsageTotals, raw: unknown): void {
+  if (!raw || typeof raw !== "object") return;
+  const usage = raw as Record<string, unknown>;
+  target.input += finiteNumber(usage.input);
+  target.output += finiteNumber(usage.output);
+  target.cacheRead += finiteNumber(usage.cacheRead);
+  target.cacheWrite += finiteNumber(usage.cacheWrite);
+  target.totalTokens += finiteNumber(usage.totalTokens);
+
+  const rawCost = usage.cost;
+  if (!rawCost || typeof rawCost !== "object") return;
+  const cost = rawCost as Record<string, unknown>;
+  const input = finiteNumber(cost.input);
+  const output = finiteNumber(cost.output);
+  const cacheRead = finiteNumber(cost.cacheRead);
+  const cacheWrite = finiteNumber(cost.cacheWrite);
+  const reportedTotal = finiteNumber(cost.total);
+  const total = reportedTotal || input + output + cacheRead + cacheWrite;
+
+  target.cost.input += input;
+  target.cost.output += output;
+  target.cost.cacheRead += cacheRead;
+  target.cost.cacheWrite += cacheWrite;
+  target.cost.total += total;
+}
+
+function findSessionFiles(dir: string): string[] {
+  const files: string[] = [];
+  const walk = (current: string, depth: number) => {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(path, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        files.push(path);
+      }
+    }
+  };
+  walk(dir, 0);
+  return files;
+}
+
+/**
+ * Aggregate all model usage recorded in a child Pi session directory.
+ *
+ * The child's session includes its own assistant messages, nested tool usage,
+ * usage entries appended by nested herdr_subagent calls, compaction usage, and
+ * tool-result usage, so the result is the whole subagent subtree.
+ */
+function readSubagentUsage(sessionDir: string): SubagentUsageBucket[] {
+  const buckets = new Map<string, SubagentUsageBucket>();
+  const add = (provider: string, model: string, usage: unknown) => {
+    if (!usage || typeof usage !== "object") return;
+    const key = usageBucketKey(provider, model);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { provider, model, usage: createUsageTotals() };
+      buckets.set(key, bucket);
+    }
+    addUsage(bucket.usage, usage);
+  };
+
+  for (const file of findSessionFiles(sessionDir)) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      const entry = parsed as Record<string, unknown>;
+
+      if (
+        entry.type === "message" &&
+        entry.message &&
+        typeof entry.message === "object"
+      ) {
+        const message = entry.message as Record<string, unknown>;
+        if (message.role === "assistant" && message.usage) {
+          const provider =
+            typeof message.provider === "string"
+              ? message.provider
+              : "subagent";
+          const model =
+            typeof message.responseModel === "string"
+              ? message.responseModel
+              : typeof message.model === "string"
+                ? message.model
+                : "unknown";
+          add(provider, model, message.usage);
+        } else if (message.role === "toolResult" && message.usage) {
+          add("subagent", "tools-summaries", message.usage);
+        }
+      } else if (entry.type === "usage" && entry.usage) {
+        const provider =
+          typeof entry.provider === "string" ? entry.provider : "subagent";
+        const model =
+          typeof entry.model === "string" ? entry.model : "unknown";
+        add(provider, model, entry.usage);
+      } else if (
+        (entry.type === "compaction" || entry.type === "branch_summary") &&
+        entry.usage
+      ) {
+        add("subagent", "tools-summaries", entry.usage);
+      }
+    }
+  }
+
+  return [...buckets.values()].filter(
+    (bucket) => bucket.usage.totalTokens > 0 || bucket.usage.cost.total > 0,
+  );
+}
+
+function totalUsageCost(buckets: SubagentUsageBucket[]): number {
+  return buckets.reduce((sum, bucket) => sum + bucket.usage.cost.total, 0);
+}
+
+function formatUsd(value: number): string {
+  return `$${value.toFixed(4)}`;
+}
+
+function recordSubagentUsage(
+  pi: ExtensionAPI,
+  buckets: SubagentUsageBucket[],
+  note: string,
+): boolean {
+  const appendUsage = (
+    pi as unknown as {
+      appendUsage?: (record: {
+        kind: string;
+        provider: string;
+        model: string;
+        usage: UsageTotals;
+        note?: string;
+      }) => unknown;
+    }
+  ).appendUsage;
+  if (typeof appendUsage !== "function") return false;
+  for (const bucket of buckets) {
+    appendUsage.call(pi, {
+      kind: "subagent",
+      provider: bucket.provider,
+      model: bucket.model,
+      usage: bucket.usage,
+      note,
+    });
+  }
+  return true;
+}
+
 function parseHcError(text: string): string | undefined {
   const lines = text
     .split(/\r?\n/)
@@ -141,12 +416,25 @@ function hcErrorMessage(result: ExecResultLike, command: string): string {
   return `hc ${command} failed (exit ${result.code}). Is the herdr-core hc binary on PATH?`;
 }
 
+/**
+ * Resolve the herdr `hc` binary. Children spawned through herdr inherit the
+ * server's minimal PATH, so `hc` may not be discoverable there even when it is
+ * on the interactive shell's PATH.
+ */
+function resolveHcCommand(): string {
+  const resolved = resolveCommand("hc");
+  if (resolved !== "hc") return resolved;
+  const fallback = join(homedir(), ".local", "bin", "hc");
+  if (isExecutable(fallback)) return fallback;
+  return resolved;
+}
+
 async function runHc(
   pi: ExtensionAPI,
   args: string[],
   options: { signal?: AbortSignal; cwd?: string; timeout?: number },
 ): Promise<string> {
-  const result = await pi.exec("hc", args, {
+  const result = await pi.exec(resolveHcCommand(), args, {
     signal: options.signal,
     timeout: options.timeout ?? HC_TIMEOUT_MS,
     cwd: options.cwd,
@@ -243,6 +531,7 @@ function buildHarnessArgs(
   prompt: string,
   model: string | undefined,
   effort: string | undefined,
+  piSessionDir?: string,
 ): string[] {
   const args: string[] = [];
   if (model) args.push("--model", model);
@@ -258,6 +547,7 @@ function buildHarnessArgs(
       return args;
     case "pi":
       if (effort) args.push("--thinking", effort);
+      if (piSessionDir) args.push("--session-dir", piSessionDir);
       args.push("--", prompt);
       return args;
   }
@@ -461,7 +751,203 @@ async function waitForSubagentTurn(
   return waitResult;
 }
 
+/**
+ * Check whether the subagent terminal has completed its turn. Returns
+ * `undefined` when the terminal cannot be inspected (for example it was
+ * removed), which callers should treat as "settled enough to collect usage".
+ */
+async function terminalTurnDone(
+  pi: ExtensionAPI,
+  address: string,
+  options: { signal?: AbortSignal; cwd?: string; timeout?: number },
+): Promise<boolean | undefined> {
+  try {
+    const info = await runHcJson<HerdrTerminalInfo>(
+      pi,
+      ["get", "--json", "--", address],
+      {
+        signal: options.signal,
+        cwd: options.cwd,
+        timeout: options.timeout ?? 10_000,
+      },
+    );
+    if (
+      info.state === "finished" ||
+      info.exit_code != null ||
+      info.signal != null
+    ) {
+      return true;
+    }
+    const status = info.status?.state;
+    if (status && TERMINAL_STATUS_WORDS.has(status)) return true;
+    if (status === "idle" && (info.turn ?? 0) > 0) return true;
+    return false;
+  } catch {
+    return undefined;
+  }
+}
+
+async function terminalIsAlive(
+  pi: ExtensionAPI,
+  address: string,
+): Promise<boolean | undefined> {
+  try {
+    const info = await runHcJson<HerdrTerminalInfo>(
+      pi,
+      ["get", "--json", "--", address],
+      { timeout: 10_000 },
+    );
+    if (
+      info.state === "finished" ||
+      info.exit_code != null ||
+      info.signal != null
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Wait briefly for the terminal to report turn completion. `hc wait` can return
+ * on the result file while the child is still finishing its final assistant
+ * message; that message's usage must land in the session before we read it.
+ */
+async function waitForTerminalSettled(
+  pi: ExtensionAPI,
+  address: string,
+  options: { signal?: AbortSignal; cwd?: string; timeoutMs?: number },
+): Promise<boolean> {
+  const deadline = Date.now() + (options.timeoutMs ?? 10_000);
+  while (Date.now() < deadline) {
+    if (options.signal?.aborted) return false;
+    const done = await terminalTurnDone(pi, address, options);
+    if (done !== false) return true;
+    try {
+      await sleep(250, options.signal);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export default function (pi: ExtensionAPI) {
+  const watches = new Map<string, UsageWatch>();
+  let watchTimer: ReturnType<typeof setInterval> | undefined;
+  let disposed = false;
+  let polling = false;
+
+  const stopWatchTimer = () => {
+    if (watchTimer) clearInterval(watchTimer);
+    watchTimer = undefined;
+  };
+
+  /**
+   * Read the watched child session and append only usage not yet recorded in
+   * the parent. This handles late usage entries written by nested background
+   * subagents after the child's own turn has finished.
+   */
+  const applyUsageDeltas = (watch: UsageWatch): boolean => {
+    if (disposed) return false;
+    const buckets = readSubagentUsage(watch.sessionDir);
+    let appended = false;
+    for (const bucket of buckets) {
+      const key = usageBucketKey(bucket.provider, bucket.model);
+      const delta = usageDelta(bucket.usage, watch.recorded.get(key));
+      watch.recorded.set(key, copyUsageTotals(bucket.usage));
+      if (!hasUsage(delta)) continue;
+      if (
+        recordSubagentUsage(
+          pi,
+          [{ provider: bucket.provider, model: bucket.model, usage: delta }],
+          `${watch.harness}:${watch.address}`,
+        )
+      ) {
+        appended = true;
+      }
+    }
+    return appended;
+  };
+
+  const pollWatches = async (): Promise<void> => {
+    if (disposed || polling) return;
+    if (watches.size === 0) {
+      stopWatchTimer();
+      return;
+    }
+    polling = true;
+    try {
+      const now = Date.now();
+      for (const [key, watch] of [...watches]) {
+        if (disposed) return;
+        const signature = sessionSignature(watch.sessionDir);
+        if (signature !== watch.signature) {
+          watch.signature = signature;
+          watch.unchangedSince = now;
+          if (signature && applyUsageDeltas(watch)) {
+            pi.events.emit("cost:changed", {});
+          }
+          continue;
+        }
+        if (now - watch.unchangedSince < 30_000) continue;
+        const alive = await terminalIsAlive(pi, watch.address);
+        if (disposed) return;
+        if (alive === false) {
+          // Terminal exited: capture any last entries, then stop watching.
+          if (applyUsageDeltas(watch)) pi.events.emit("cost:changed", {});
+          watches.delete(key);
+        } else {
+          // Live or unreadable terminal: keep watching for late nested usage.
+          watch.unchangedSince = now;
+        }
+      }
+    } finally {
+      polling = false;
+      if (disposed || watches.size === 0) stopWatchTimer();
+    }
+  };
+
+  const trackSessionUsage = (
+    sessionDir: string,
+    address: string,
+    harness: Harness,
+    recordedBuckets?: SubagentUsageBucket[],
+  ): void => {
+    if (disposed) return;
+    const recorded = new Map<string, UsageTotals>();
+    for (const bucket of recordedBuckets ?? []) {
+      recorded.set(
+        usageBucketKey(bucket.provider, bucket.model),
+        copyUsageTotals(bucket.usage),
+      );
+    }
+    watches.set(sessionDir, {
+      sessionDir,
+      address,
+      harness,
+      recorded,
+      // Start with an empty signature so the first poll synchronously picks up
+      // any entries that were not part of recordedBuckets.
+      signature: "",
+      unchangedSince: Date.now(),
+    });
+    if (!watchTimer) {
+      watchTimer = setInterval(() => {
+        void pollWatches();
+      }, 3000);
+      watchTimer.unref?.();
+    }
+  };
+
+  pi.on("session_shutdown", () => {
+    disposed = true;
+    stopWatchTimer();
+    watches.clear();
+  });
+
   pi.registerTool({
     name: "herdr_subagent",
     label: "Herdr Subagent",
@@ -493,6 +979,11 @@ export default function (pi: ExtensionAPI) {
       const resultDir = join(tmpdir(), "pi-herdr-subagent");
       mkdirSync(resultDir, { recursive: true });
       const resultPath = join(resultDir, `${randomUUID()}.md`);
+      const piSessionDir =
+        harness === "pi"
+          ? join(resultDir, `session-${randomUUID()}`)
+          : undefined;
+      if (piSessionDir) mkdirSync(piSessionDir, { recursive: true });
 
       const prompt = [
         task,
@@ -503,7 +994,7 @@ export default function (pi: ExtensionAPI) {
       const command = resolveCommand(harness);
       const argv = [
         command,
-        ...buildHarnessArgs(harness, prompt, model, effort),
+        ...buildHarnessArgs(harness, prompt, model, effort, piSessionDir),
       ];
 
       const currentTerminal = process.env.HC_TERMINAL_ID?.trim() || undefined;
@@ -565,12 +1056,20 @@ export default function (pi: ExtensionAPI) {
       }
 
       if (background) {
+        if (piSessionDir) {
+          trackSessionUsage(piSessionDir, address, harness);
+        }
         const lines = [
           `Spawned ${harness} as ${address} in the background.`,
           summary.join("  "),
           `Result file: ${resultPath}`,
           `Read the result file after the agent finishes, or inspect it with hc read ${address}.`,
         ];
+        if (piSessionDir) {
+          lines.push(
+            "Its usage will be added to this session's cost totals when it finishes.",
+          );
+        }
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: {
@@ -614,6 +1113,37 @@ export default function (pi: ExtensionAPI) {
       const truncated = responseText ? truncateText(responseText) : undefined;
       const ended = waitResult.ended !== false;
       const status = waitResult.status ?? waitResult.reason ?? "unknown";
+
+      let usageBuckets: SubagentUsageBucket[] = [];
+      if (piSessionDir) {
+        // A result-file early return can race ahead of the child's final
+        // assistant message, so make sure the terminal is settled first.
+        let settled = ended && waitResult.reason !== "result_file";
+        if (ended && !settled) {
+          settled = await waitForTerminalSettled(pi, address, {
+            signal,
+            cwd: ctx.cwd,
+            timeoutMs: 10_000,
+          });
+        }
+        if (settled) {
+          usageBuckets = readSubagentUsage(piSessionDir);
+          if (
+            usageBuckets.length > 0 &&
+            recordSubagentUsage(pi, usageBuckets, `pi:${address}`)
+          ) {
+            pi.events.emit("cost:changed", {});
+          }
+          // Keep watching for late usage written by nested background
+          // subagents after this child's own turn finished.
+          trackSessionUsage(piSessionDir, address, harness, usageBuckets);
+        } else {
+          // The child is still running after the wait timed out. Keep watching
+          // in the background so its usage still lands in the session totals.
+          trackSessionUsage(piSessionDir, address, harness);
+        }
+      }
+
       const lines = [
         `Spawned ${harness} as ${address}.`,
         summary.join("  "),
@@ -624,6 +1154,9 @@ export default function (pi: ExtensionAPI) {
       ];
       if (waitResult.reason) lines.push(`Wait reason: ${waitResult.reason}`);
       if (waitResult.from) lines.push(`Message from: ${waitResult.from}`);
+      if (usageBuckets.length > 0) {
+        lines.push(`Subagent cost: ${formatUsd(totalUsageCost(usageBuckets))}`);
+      }
       lines.push("");
       if (responseSource === "terminal") {
         lines.push("[terminal fallback]", truncated?.text ?? "(empty)");
@@ -646,6 +1179,8 @@ export default function (pi: ExtensionAPI) {
           responseSource,
           responseChars: responseText?.length ?? 0,
           truncated: truncated?.truncated ?? false,
+          subagentUsage: usageBuckets,
+          subagentCost: totalUsageCost(usageBuckets),
           terminal: runResult,
         },
       };
