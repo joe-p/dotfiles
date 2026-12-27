@@ -445,6 +445,21 @@ async function runHc(
   return result.stdout;
 }
 
+async function closeTerminal(pi: ExtensionAPI, address: string): Promise<void> {
+  const args = ["--json", "--", address];
+  // Best effort: the terminal may already be gone or finished.
+  try {
+    await runHc(pi, ["kill", ...args], { timeout: HC_TIMEOUT_MS });
+  } catch {
+    // hc rm below will fail too if the terminal is already gone.
+  }
+  try {
+    await runHc(pi, ["rm", ...args], { timeout: HC_TIMEOUT_MS });
+  } catch {
+    // Already removed.
+  }
+}
+
 async function runHcJson<T>(
   pi: ExtensionAPI,
   args: string[],
@@ -836,6 +851,7 @@ async function waitForTerminalSettled(
 
 export default function (pi: ExtensionAPI) {
   const watches = new Map<string, UsageWatch>();
+  const terminals = new Set<string>();
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   let polling = false;
@@ -942,17 +958,23 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", async () => {
     disposed = true;
     stopWatchTimer();
     watches.clear();
+
+    const addresses = [...terminals];
+    terminals.clear();
+    await Promise.allSettled(
+      addresses.map((address) => closeTerminal(pi, address)),
+    );
   });
 
   pi.registerTool({
     name: "herdr_subagent",
     label: "Herdr Subagent",
     description:
-      "Spawn a claude, agy, or pi subagent in a persistent herdr terminal and return its final response. By default it waits until the agent finishes, reads the response file the agent was asked to write, and returns it; set background=true to return the terminal address and result file path immediately. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up.",
+      "Spawn a claude, agy, or pi subagent in a persistent herdr terminal and return its final response. By default it waits until the agent finishes, reads the response file the agent was asked to write, and returns it; set background=true to return the terminal address and result file path immediately. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.",
     promptSnippet:
       "Delegate a task to claude, agy, or pi in a persistent herdr terminal and receive its final response.",
     promptGuidelines: [
@@ -1016,6 +1038,13 @@ export default function (pi: ExtensionAPI) {
         typeof runResult.address === "string" ? runResult.address : undefined;
       if (!address)
         throw new Error("hc run did not return a terminal address.");
+
+      terminals.add(address);
+      if (disposed) {
+        terminals.delete(address);
+        await closeTerminal(pi, address);
+        throw new Error("Session closed before the subagent could be used.");
+      }
 
       const summary = [`address=${address}`, `harness=${harness}`];
       if (model) summary.push(`model=${model}`);
