@@ -5,7 +5,9 @@
  * terminal as a child of the current Pi terminal. Only the pi harness is
  * enabled by default; enable claude or agy with `/herdr-harnesses enable`. The
  * child receives its task as the initial prompt and writes its final response
- * to a unique result file, which this tool returns to Pi.
+ * to a unique result file; the tool returns immediately with the terminal
+ * address and result file path so the orchestrating model can wait for and
+ * read the result itself.
  */
 
 import type {
@@ -28,10 +30,6 @@ import { Type } from "typebox";
 
 const HC_TIMEOUT_MS = 30_000;
 const SPAWN_TIMEOUT_MS = 90_000;
-const WAIT_TIMEOUT_SECONDS = 1800;
-const WAIT_STARTUP_POLL_MS = 250;
-const WAIT_STATUS_GRACE_MS = 15_000;
-const MAX_RESPONSE_CHARS = 120_000;
 const READ_LINES = 100;
 
 const HARNESSES = ["claude", "agy", "pi"] as const;
@@ -74,17 +72,6 @@ interface HerdrRunResult {
   [key: string]: unknown;
 }
 
-interface HerdrWaitResult {
-  terminal?: string;
-  ended?: boolean;
-  reason?: string;
-  status?: string | null;
-  turn?: number;
-  exit_code?: number | null;
-  signal?: number | null;
-  from?: string | null;
-}
-
 interface HerdrReadResult {
   text?: string;
   complete?: boolean;
@@ -101,9 +88,6 @@ interface HerdrTerminalInfo {
   signal?: number | null;
   reason?: string | null;
 }
-
-// Status words a harness uses to report that the current turn is over.
-const TERMINAL_STATUS_WORDS = new Set(["done", "blocked", "error"]);
 
 function createHerdrSubagentParams(enabled: readonly Harness[]) {
   return Type.Object({
@@ -126,12 +110,6 @@ function createHerdrSubagentParams(enabled: readonly Harness[]) {
         description: "Reasoning effort (claude/agy: --effort, pi: --thinking).",
       }),
     ),
-    background: Type.Optional(
-      Type.Boolean({
-        description:
-          "Return immediately after spawning instead of waiting for the response. Defaults to false.",
-      }),
-    ),
   });
 }
 
@@ -140,7 +118,6 @@ interface HerdrSubagentInput {
   task: string;
   model?: string;
   reasoning_effort?: string;
-  background?: boolean;
 }
 
 function formatHarnessChoices(enabled: readonly Harness[]): string {
@@ -379,14 +356,6 @@ function readSubagentUsage(sessionDir: string): SubagentUsageBucket[] {
   );
 }
 
-function totalUsageCost(buckets: SubagentUsageBucket[]): number {
-  return buckets.reduce((sum, bucket) => sum + bucket.usage.cost.total, 0);
-}
-
-function formatUsd(value: number): string {
-  return `$${value.toFixed(4)}`;
-}
-
 function recordSubagentUsage(
   pi: ExtensionAPI,
   buckets: SubagentUsageBucket[],
@@ -600,20 +569,6 @@ function buildHarnessArgs(
   }
 }
 
-function truncateText(text: string): { text: string; truncated: boolean } {
-  if (text.length <= MAX_RESPONSE_CHARS) return { text, truncated: false };
-  return { text: text.slice(0, MAX_RESPONSE_CHARS), truncated: true };
-}
-
-function readResultFile(path: string): string | undefined {
-  try {
-    const text = readFileSync(path, "utf8");
-    return text.trim() ? text : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 async function readTerminal(
   pi: ExtensionAPI,
   address: string,
@@ -626,209 +581,6 @@ async function readTerminal(
       options,
     );
     return typeof result.text === "string" ? result.text : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error("Cancelled"));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error("Cancelled"));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-/**
- * Wait until the spawned agent actually finishes its launch turn.
- *
- * `hc wait <address>` returns immediately when the terminal is idle, but a
- * freshly spawned harness reports `status: idle` (turn 0) while it is still
- * booting and before it has read its launch task. Treating that startup idle
- * as completion made the tool return the boot screen instead of the answer.
- *
- * So: ignore idle until the agent has been seen working or has completed a
- * turn (turn > 0); accept done/blocked/error or process exit as completion;
- * and check the result file on every iteration.
- */
-async function waitForSubagentTurn(
-  pi: ExtensionAPI,
-  address: string,
-  resultPath: string,
-  options: { signal?: AbortSignal; cwd?: string },
-): Promise<HerdrWaitResult> {
-  const deadline = Date.now() + WAIT_TIMEOUT_SECONDS * 1000;
-  const startedAt = Date.now();
-  let waitResult: HerdrWaitResult = {
-    terminal: address,
-    ended: false,
-    reason: "timeout",
-    status: null,
-    turn: 0,
-  };
-  let sawWorking = false;
-  let lastStatus: string | null = null;
-  let lastTurn = 0;
-
-  const settle = (update: Partial<HerdrWaitResult>): HerdrWaitResult => {
-    waitResult = { ...waitResult, ...update };
-    return waitResult;
-  };
-
-  while (Date.now() < deadline) {
-    if (readResultFile(resultPath) !== undefined) {
-      return settle({ ended: true, reason: "result_file" });
-    }
-
-    let info: HerdrTerminalInfo | undefined;
-    try {
-      info = await runHcJson<HerdrTerminalInfo>(
-        pi,
-        ["get", "--json", "--", address],
-        { signal: options.signal, cwd: options.cwd },
-      );
-    } catch {
-      info = undefined;
-    }
-
-    if (info) {
-      lastStatus = info.status?.state ?? lastStatus;
-      if (typeof info.turn === "number") lastTurn = info.turn;
-      if (
-        info.state === "finished" ||
-        info.exit_code != null ||
-        info.signal != null
-      ) {
-        return settle({
-          ended: true,
-          reason: info.reason ?? "exited",
-          status: lastStatus,
-          turn: lastTurn,
-          exit_code: info.exit_code ?? null,
-          signal: info.signal ?? null,
-        });
-      }
-    }
-    if (!lastStatus && Date.now() - startedAt < WAIT_STATUS_GRACE_MS) {
-      // The harness has not reported its OSC 7501 status yet (still booting,
-      // or a program that never reports one). Poll briefly instead of
-      // blocking in `hc wait` while the terminal looks like a plain program.
-      await sleep(WAIT_STARTUP_POLL_MS, options.signal);
-      continue;
-    }
-    if (info) {
-      if (lastStatus === "working") sawWorking = true;
-      if (lastStatus && TERMINAL_STATUS_WORDS.has(lastStatus)) {
-        return settle({
-          ended: true,
-          reason: "status",
-          status: lastStatus,
-          turn: lastTurn,
-        });
-      }
-      if (lastStatus === "idle") {
-        // Startup idle: no turn has run yet, so the agent has not read its
-        // launch task. Wait briefly and look again instead of returning.
-        if (!sawWorking && lastTurn === 0) {
-          await sleep(WAIT_STARTUP_POLL_MS, options.signal);
-          continue;
-        }
-        return settle({
-          ended: true,
-          reason: "status",
-          status: "idle",
-          turn: lastTurn,
-        });
-      }
-    }
-
-    // Working, or a program that reports no status: block until it stops,
-    // exits, or the remaining overall wait elapses.
-    const remainingSeconds = Math.max(
-      1,
-      Math.ceil((deadline - Date.now()) / 1000),
-    );
-    waitResult = await runHcJson<HerdrWaitResult>(
-      pi,
-      ["wait", "--json", "--timeout", String(remainingSeconds), "--", address],
-      {
-        signal: options.signal,
-        cwd: options.cwd,
-        timeout: (remainingSeconds + 60) * 1000,
-      },
-    );
-    if (readResultFile(resultPath) !== undefined) {
-      return settle({ ended: true, reason: "result_file" });
-    }
-
-    const status = waitResult.status ?? null;
-    if (status) lastStatus = status;
-    if (typeof waitResult.turn === "number") lastTurn = waitResult.turn;
-    if (status === "working") {
-      sawWorking = true;
-      continue;
-    }
-    if (waitResult.ended === false) {
-      // Timeout check-in, still running.
-      continue;
-    }
-    if (status && TERMINAL_STATUS_WORDS.has(status)) return waitResult;
-    if (status === "idle") {
-      if (!sawWorking && lastTurn === 0) {
-        // Startup idle returned immediately by hc wait; avoid a tight loop.
-        await sleep(WAIT_STARTUP_POLL_MS, options.signal);
-        continue;
-      }
-      return waitResult;
-    }
-    // Exit, blocked/error reported without a status word, or unknown: done.
-    return waitResult;
-  }
-
-  return waitResult;
-}
-
-/**
- * Check whether the subagent terminal has completed its turn. Returns
- * `undefined` when the terminal cannot be inspected (for example it was
- * removed), which callers should treat as "settled enough to collect usage".
- */
-async function terminalTurnDone(
-  pi: ExtensionAPI,
-  address: string,
-  options: { signal?: AbortSignal; cwd?: string; timeout?: number },
-): Promise<boolean | undefined> {
-  try {
-    const info = await runHcJson<HerdrTerminalInfo>(
-      pi,
-      ["get", "--json", "--", address],
-      {
-        signal: options.signal,
-        cwd: options.cwd,
-        timeout: options.timeout ?? 10_000,
-      },
-    );
-    if (
-      info.state === "finished" ||
-      info.exit_code != null ||
-      info.signal != null
-    ) {
-      return true;
-    }
-    const status = info.status?.state;
-    if (status && TERMINAL_STATUS_WORDS.has(status)) return true;
-    if (status === "idle" && (info.turn ?? 0) > 0) return true;
-    return false;
   } catch {
     return undefined;
   }
@@ -855,30 +607,6 @@ async function terminalIsAlive(
   } catch {
     return undefined;
   }
-}
-
-/**
- * Wait briefly for the terminal to report turn completion. `hc wait` can return
- * on the result file while the child is still finishing its final assistant
- * message; that message's usage must land in the session before we read it.
- */
-async function waitForTerminalSettled(
-  pi: ExtensionAPI,
-  address: string,
-  options: { signal?: AbortSignal; cwd?: string; timeoutMs?: number },
-): Promise<boolean> {
-  const deadline = Date.now() + (options.timeoutMs ?? 10_000);
-  while (Date.now() < deadline) {
-    if (options.signal?.aborted) return false;
-    const done = await terminalTurnDone(pi, address, options);
-    if (done !== false) return true;
-    try {
-      await sleep(250, options.signal);
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -1009,11 +737,11 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "herdr_subagent",
       label: "Herdr Subagent",
-      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). By default it waits until the agent finishes, reads the response file the agent was asked to write, and returns it; set background=true to return the terminal address and result file path immediately. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
-      promptSnippet: `Delegate a task to ${harnessChoices} in a persistent herdr terminal and receive its final response.`,
+      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). Use bash tools to wait for the result file to appear, then read it. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
+      promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its result file path immediately.`,
       promptGuidelines: [
         `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
-        "The default call waits for the response. Use background=true only when you want to continue working immediately; the result is written to the returned result file path.",
+        "herdr_subagent always returns immediately after spawning; use bash tools to wait for the returned result file to be written, then read it for the response.",
       ],
       parameters: createHerdrSubagentParams(enabledHarnesses),
 
@@ -1035,7 +763,6 @@ export default function (pi: ExtensionAPI) {
         }
         const model = params.model?.trim() || undefined;
         const effort = params.reasoning_effort?.trim() || undefined;
-        const background = params.background === true;
 
         const resultDir = join(tmpdir(), "pi-herdr-subagent");
         mkdirSync(resultDir, { recursive: true });
@@ -1115,7 +842,6 @@ export default function (pi: ExtensionAPI) {
               model: model ?? null,
               reasoningEffort: effort ?? null,
               resultPath,
-              background,
               firstMessage,
               usedResultFile: false,
               terminal: runResult,
@@ -1123,118 +849,20 @@ export default function (pi: ExtensionAPI) {
           };
         }
 
-        if (background) {
-          if (piSessionDir) {
-            trackSessionUsage(piSessionDir, address, harness);
-          }
-          const lines = [
-            `Spawned ${harness} as ${address} in the background.`,
-            summary.join("  "),
-            `Result file: ${resultPath}`,
-            `Read the result file after the agent finishes, or inspect it with hc read ${address}.`,
-          ];
-          if (piSessionDir) {
-            lines.push(
-              "Its usage will be added to this session's cost totals when it finishes.",
-            );
-          }
-          return {
-            content: [{ type: "text", text: lines.join("\n") }],
-            details: {
-              address,
-              harness,
-              model: model ?? null,
-              reasoningEffort: effort ?? null,
-              resultPath,
-              background: true,
-              firstMessage: firstMessage ?? null,
-              terminal: runResult,
-            },
-          };
-        }
-
-        const waitResult = await waitForSubagentTurn(pi, address, resultPath, {
-          signal,
-          cwd: ctx.cwd,
-        });
-
-        const fileText = readResultFile(resultPath);
-        let responseText: string | undefined;
-        let usedResultFile = false;
-        let responseSource: "result-file" | "terminal" | "none" = "none";
-
-        if (fileText !== undefined) {
-          responseText = fileText;
-          usedResultFile = true;
-          responseSource = "result-file";
-        } else {
-          const terminalText = await readTerminal(pi, address, {
-            signal,
-            cwd: ctx.cwd,
-          });
-          if (terminalText?.trim()) {
-            responseText = terminalText;
-            responseSource = "terminal";
-          }
-        }
-
-        const truncated = responseText ? truncateText(responseText) : undefined;
-        const ended = waitResult.ended !== false;
-        const status = waitResult.status ?? waitResult.reason ?? "unknown";
-
-        let usageBuckets: SubagentUsageBucket[] = [];
         if (piSessionDir) {
-          // A result-file early return can race ahead of the child's final
-          // assistant message, so make sure the terminal is settled first.
-          let settled = ended && waitResult.reason !== "result_file";
-          if (ended && !settled) {
-            settled = await waitForTerminalSettled(pi, address, {
-              signal,
-              cwd: ctx.cwd,
-              timeoutMs: 10_000,
-            });
-          }
-          if (settled) {
-            usageBuckets = readSubagentUsage(piSessionDir);
-            if (
-              usageBuckets.length > 0 &&
-              recordSubagentUsage(pi, usageBuckets, `pi:${address}`)
-            ) {
-              pi.events.emit("cost:changed", {});
-            }
-            // Keep watching for late usage written by nested background
-            // subagents after this child's own turn finished.
-            trackSessionUsage(piSessionDir, address, harness, usageBuckets);
-          } else {
-            // The child is still running after the wait timed out. Keep watching
-            // in the background so its usage still lands in the session totals.
-            trackSessionUsage(piSessionDir, address, harness);
-          }
+          trackSessionUsage(piSessionDir, address, harness);
         }
-
         const lines = [
-          `Spawned ${harness} as ${address}.`,
+          `Spawned ${harness} as ${address} in the background.`,
           summary.join("  "),
-          `Status: ${status}${ended ? "" : " (still running; wait timed out)"}`,
-          `Result file: ${resultPath}${
-            usedResultFile ? "" : " (not found; used terminal fallback)"
-          }`,
+          `Result file: ${resultPath}`,
+          `You can wait for the result file with bash tools (for example, poll until it exists and is non-empty), then read it. Inspect progress with hc read ${address}.`,
         ];
-        if (waitResult.reason) lines.push(`Wait reason: ${waitResult.reason}`);
-        if (waitResult.from) lines.push(`Message from: ${waitResult.from}`);
-        if (usageBuckets.length > 0) {
+        if (piSessionDir) {
           lines.push(
-            `Subagent cost: ${formatUsd(totalUsageCost(usageBuckets))}`,
+            "Its usage will be added to this session's cost totals when it finishes.",
           );
         }
-        lines.push("");
-        if (responseSource === "terminal") {
-          lines.push("[terminal fallback]", truncated?.text ?? "(empty)");
-        } else {
-          lines.push(truncated?.text ?? "(no response captured)");
-        }
-        if (truncated?.truncated) lines.push("", "[response truncated]");
-
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: {
@@ -1243,14 +871,7 @@ export default function (pi: ExtensionAPI) {
             model: model ?? null,
             reasoningEffort: effort ?? null,
             resultPath,
-            background: false,
             firstMessage: firstMessage ?? null,
-            wait: waitResult,
-            responseSource,
-            responseChars: responseText?.length ?? 0,
-            truncated: truncated?.truncated ?? false,
-            subagentUsage: usageBuckets,
-            subagentCost: totalUsageCost(usageBuckets),
             terminal: runResult,
           },
         };
