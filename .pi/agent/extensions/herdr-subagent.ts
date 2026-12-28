@@ -8,6 +8,8 @@
  * to a unique result file; the tool returns immediately with the terminal
  * address and result file path so the orchestrating model can wait for and
  * read the result itself (using the companion wait_for_file_change tool).
+ * herdr_subagent_send delivers follow-up tasks to the same live terminal with
+ * a fresh result file path.
  */
 
 import type {
@@ -804,11 +806,12 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "herdr_subagent",
       label: "Herdr Subagent",
-      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). You can spawn multiple subagents first (in parallel), collect all their result file paths, then call wait_for_file_change with all of them to wait for whichever finishes first, and read that file for the response. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
+      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). You can spawn multiple subagents first (in parallel), collect all their result file paths, then call wait_for_file_change with all of them to wait for whichever finishes first, and read that file for the response. The terminal stays alive after its turn finishes; use herdr_subagent_send with the returned address to send follow-up tasks. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
       promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its result file path immediately.`,
       promptGuidelines: [
         `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
         "herdr_subagent always returns immediately after spawning; you can spawn several subagents first, then call wait_for_file_change with all of their result file paths to wait for the first one that is ready, and read that file for its response.",
+        "To continue a subagent after it finishes its current turn, call herdr_subagent_send with its terminal address; each send returns a fresh result file path to wait on and read.",
       ],
       parameters: createHerdrSubagentParams(enabledHarnesses),
 
@@ -946,6 +949,99 @@ export default function (pi: ExtensionAPI) {
     });
   };
 
+  const registerHerdrSubagentSendTool = () => {
+    pi.registerTool({
+      name: "herdr_subagent_send",
+      label: "Herdr Subagent Send",
+      description:
+        "Send a follow-up task to a subagent terminal previously spawned by herdr_subagent, after its current turn has finished. Returns a fresh result file path where the subagent will write its final response; wait for that file with wait_for_file_change, then read it. Does not accept tasks while the subagent is still working.",
+      promptSnippet:
+        "Send a follow-up task to a herdr subagent terminal and return a fresh result file path.",
+      promptGuidelines: [
+        "Use herdr_subagent_send to continue a subagent after its current turn has finished; wait for its current result file before sending another task.",
+        "Each herdr_subagent_send call returns a new result file path; wait for that file with wait_for_file_change and read it for the response.",
+      ],
+      parameters: Type.Object({
+        address: Type.String({
+          description:
+            "Terminal address returned by herdr_subagent, e.g. t7 or a terminal name.",
+        }),
+        task: Type.String({
+          description:
+            "Follow-up task or prompt for the subagent. A final-response file instruction is appended automatically.",
+        }),
+      }),
+
+      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        const address = params.address.trim();
+        if (!address) throw new Error("address is required.");
+        const task = params.task.trim();
+        if (!task) throw new Error("task is required.");
+        if (!terminals.has(address)) {
+          throw new Error(
+            `Unknown subagent address "${address}". Only terminals spawned by herdr_subagent in this session can receive follow-up tasks.`,
+          );
+        }
+
+        let info: HerdrTerminalInfo | undefined;
+        try {
+          info = await runHcJson<HerdrTerminalInfo>(
+            pi,
+            ["get", "--json", "--", address],
+            { signal, cwd: ctx.cwd, timeout: HC_TIMEOUT_MS },
+          );
+        } catch {
+          info = undefined;
+        }
+        if (info) {
+          if (
+            info.state === "finished" ||
+            info.exit_code != null ||
+            info.signal != null
+          ) {
+            terminals.delete(address);
+            throw new Error(
+              `Subagent ${address} has exited and cannot receive more tasks.`,
+            );
+          }
+          if (info.status?.state === "working") {
+            throw new Error(
+              `Subagent ${address} is still working. Wait for its current result file with wait_for_file_change before sending another task.`,
+            );
+          }
+        }
+
+        const resultDir = join(tmpdir(), "pi-herdr-subagent");
+        mkdirSync(resultDir, { recursive: true });
+        const resultPath = join(resultDir, `${randomUUID()}.md`);
+        const prompt = [
+          task,
+          "",
+          `When you have completed this task, write your final response to ${resultPath}. Write only the final response, not progress notes.`,
+        ].join("\n");
+
+        await runHc(pi, ["send", "--json", "--", address, prompt], {
+          signal,
+          cwd: ctx.cwd,
+          timeout: SPAWN_TIMEOUT_MS,
+        });
+
+        const lines = [
+          `Sent follow-up task to ${address}.`,
+          `Result file: ${resultPath}`,
+          `Call wait_for_file_change with paths=["${resultPath}"] to wait until the result is ready, then read the file.`,
+        ];
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: {
+            address,
+            resultPath,
+          },
+        };
+      },
+    });
+  };
+
   const registerWaitForFileChangeTool = () => {
     pi.registerTool({
       name: "wait_for_file_change",
@@ -1059,6 +1155,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   registerHerdrSubagentTool();
+  registerHerdrSubagentSendTool();
   registerWaitForFileChangeTool();
 
   pi.registerCommand("herdr-harnesses", {
