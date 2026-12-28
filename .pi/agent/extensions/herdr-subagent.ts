@@ -843,7 +843,7 @@ export default function (pi: ExtensionAPI) {
         const prompt = [
           task,
           "",
-          `When you have completed this task, write your final response to ${resultPath}. Write only the final response, not progress notes.`,
+          `When you have completed this task, write your final response to ${resultPath}. Do not write to this file before finished. Write only the final response, not progress notes.`,
         ].join("\n");
 
         const command = resolveCommand(harness);
@@ -976,10 +976,7 @@ export default function (pi: ExtensionAPI) {
         }
         let timeoutMs = DEFAULT_WAIT_FILE_TIMEOUT_MS;
         if (params.timeout_ms !== undefined) {
-          if (
-            !Number.isFinite(params.timeout_ms) ||
-            params.timeout_ms <= 0
-          ) {
+          if (!Number.isFinite(params.timeout_ms) || params.timeout_ms <= 0) {
             throw new Error("timeout_ms must be a positive number.");
           }
           timeoutMs = Math.floor(params.timeout_ms);
