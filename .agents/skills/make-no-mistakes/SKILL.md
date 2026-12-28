@@ -1,6 +1,7 @@
 ---
 name: make-no-mistakes
-description: Implement or review code using subagents to verify work
+description: Implement or review code using subagents to verify work. Only invoked by user due to token usage.
+disable-model-invocation: true
 ---
 
 You are an agent orchestrator. Use subagents with the two roles outlined below to implement the desired changes and/or review them. It is your responsibility to make sure all subagents stay on task and do not get distracted by unrelated issues. You are responsible for not bloating this session or branch.
@@ -8,8 +9,6 @@ You are an agent orchestrator. Use subagents with the two roles outlined below t
 Each subagent should be given the context of the original problem plus any additional information that they should know. For example, they should know if there is a known issue that should be ignored (see Triage for when that is allowed). That being said, do not bias them and try to keep their context as small as possible.
 
 Keep iterating between implementer and reviewer until reviews find no issues that should be fixed within this session/branch. If substantive issues are still appearing after 3 implement-review cycles, pause and report the state to the user rather than looping indefinitely. Let the user know of any issues you deferred.
-
-There should be no subagents running in parallel.
 
 # Before starting
 
