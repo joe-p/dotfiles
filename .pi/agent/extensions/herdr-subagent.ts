@@ -7,7 +7,8 @@
  * child receives its task as the initial prompt and writes its final response
  * to a unique result file; the tool returns immediately with the terminal
  * address and result file path so the orchestrating model can wait for and
- * read the result itself (using the companion wait_for_file_change tool).
+ * read the result itself (using the companion herdr_subagent_wait tool, which
+ * waits on the agent's reported hc status).
  * herdr_subagent_send delivers follow-up tasks to the same live terminal with
  * a fresh result file path.
  */
@@ -33,8 +34,9 @@ import { Type } from "typebox";
 const HC_TIMEOUT_MS = 30_000;
 const SPAWN_TIMEOUT_MS = 90_000;
 const READ_LINES = 100;
-const WAIT_FILE_POLL_MS = 250;
-const DEFAULT_WAIT_FILE_TIMEOUT_MS = 120_000;
+const WAIT_RETRY_MS = 250;
+const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
+const HC_WAIT_EXEC_GRACE_MS = 10_000;
 
 const HARNESSES = ["claude", "agy", "pi"] as const;
 type Harness = (typeof HARNESSES)[number];
@@ -72,6 +74,7 @@ interface HerdrRunResult {
   agent?: string;
   cwd?: string;
   state?: string;
+  turn?: number;
   first_message?: HerdrFirstMessage;
   [key: string]: unknown;
 }
@@ -91,6 +94,36 @@ interface HerdrTerminalInfo {
   exit_code?: number | null;
   signal?: number | null;
   reason?: string | null;
+}
+
+interface HerdrWaitResult {
+  terminal?: string;
+  ended?: boolean;
+  reason?: string | null;
+  status?: string | null;
+  turn?: number;
+  exit_code?: number | null;
+  signal?: number | null;
+  children?: HerdrWaitResult[];
+  [key: string]: unknown;
+}
+
+type TerminalWaitKind =
+  | "completed"
+  | "stopped"
+  | "exited"
+  | "timeout"
+  | "error";
+
+interface TerminalWaitOutcome {
+  address: string;
+  kind: TerminalWaitKind;
+  status?: string | null;
+  turn?: number;
+  reason?: string | null;
+  exitCode?: number | null;
+  signal?: number | null;
+  error?: string;
 }
 
 function createHerdrSubagentParams(enabled: readonly Harness[]) {
@@ -631,27 +664,164 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function waitForAnyFile(
-  paths: readonly string[],
+/**
+ * Wait until one subagent terminal finishes the task it was given.
+ *
+ * The expected turn count guards against the startup/stale-status race: a
+ * fresh harness can report `idle` (or retain its previous `done` turn) before
+ * it starts working on the new task. hc's wait returns immediately for such a
+ * terminal, so keep waiting until the turn advances, the agent blocks/errors,
+ * or the terminal exits.
+ */
+async function waitForTerminalTask(
+  pi: ExtensionAPI,
+  address: string,
+  expectedTurn: number,
+  deadline: number,
+  signal: AbortSignal,
+  cwd?: string,
+): Promise<TerminalWaitOutcome> {
+  let lastStatus: string | null = null;
+  let lastTurn: number | undefined;
+  for (;;) {
+    if (signal.aborted) throw new Error("Cancelled");
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      return {
+        address,
+        kind: "timeout",
+        status: lastStatus,
+        turn: lastTurn,
+        reason: "timeout",
+      };
+    }
+    const waitSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+    let result: HerdrWaitResult;
+    try {
+      result = await runHcJson<HerdrWaitResult>(
+        pi,
+        ["wait", "--json", "--timeout", String(waitSeconds), "--", address],
+        {
+          signal,
+          cwd,
+          timeout: waitSeconds * 1000 + HC_WAIT_EXEC_GRACE_MS,
+        },
+      );
+    } catch (error) {
+      if (signal.aborted) throw new Error("Cancelled");
+      return {
+        address,
+        kind: "error",
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    if (signal.aborted) throw new Error("Cancelled");
+
+    const status = typeof result.status === "string" ? result.status : null;
+    const turn = typeof result.turn === "number" ? result.turn : lastTurn;
+    lastStatus = status;
+    lastTurn = turn;
+    const reason = typeof result.reason === "string" ? result.reason : null;
+
+    if (
+      reason === "exit" ||
+      result.exit_code != null ||
+      result.signal != null
+    ) {
+      return {
+        address,
+        kind: "exited",
+        status,
+        turn,
+        reason,
+        exitCode: result.exit_code ?? null,
+        signal: result.signal ?? null,
+      };
+    }
+    if (status === "blocked" || status === "error") {
+      return { address, kind: "stopped", status, turn, reason };
+    }
+    if (
+      status !== null &&
+      status !== "working" &&
+      turn !== undefined &&
+      turn >= expectedTurn
+    ) {
+      return { address, kind: "completed", status, turn, reason };
+    }
+    if (reason === "timeout") {
+      return { address, kind: "timeout", status, turn, reason };
+    }
+    // Startup idle or a stale previous turn (or a message to the parent):
+    // pause briefly and wait again instead of spinning.
+    const sleepMs = Math.max(1, Math.min(WAIT_RETRY_MS, deadline - Date.now()));
+    await delay(sleepMs, signal);
+  }
+}
+
+async function waitForAnyTerminalTask(
+  pi: ExtensionAPI,
+  targets: readonly { address: string; expectedTurn: number }[],
   timeoutMs: number,
   signal?: AbortSignal,
+  cwd?: string,
 ): Promise<{
-  ready: FileState | undefined;
+  outcome: TerminalWaitOutcome;
+  outcomes: TerminalWaitOutcome[];
   timedOut: boolean;
-  states: FileState[];
 }> {
   const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const states = paths.map(fileState);
-    const ready = states.find(isFileReady);
-    if (ready) {
-      return { ready, timedOut: false, states };
+  const controllers = new Map<string, AbortController>();
+  const abortAll = () => {
+    for (const controller of controllers.values()) controller.abort();
+  };
+  const onAbort = () => abortAll();
+  if (signal?.aborted) throw new Error("Cancelled");
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  const tasks = targets.map((target) => {
+    const controller = new AbortController();
+    controllers.set(target.address, controller);
+    return waitForTerminalTask(
+      pi,
+      target.address,
+      target.expectedTurn,
+      deadline,
+      controller.signal,
+      cwd,
+    );
+  });
+
+  try {
+    const first = await Promise.race(tasks);
+    if (first.kind === "timeout") {
+      const settled = await Promise.allSettled(tasks);
+      const outcomes = settled.map((entry, index) => {
+        const address = targets[index]!.address;
+        if (entry.status === "fulfilled") return entry.value;
+        return {
+          address,
+          kind: "error" as const,
+          error:
+            entry.reason instanceof Error
+              ? entry.reason.message
+              : String(entry.reason),
+        };
+      });
+      const finished = outcomes.find(
+        (outcome) => outcome.kind !== "timeout" && outcome.kind !== "error",
+      );
+      if (finished) {
+        return { outcome: finished, outcomes, timedOut: false };
+      }
+      return { outcome: first, outcomes, timedOut: true };
     }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return { ready: undefined, timedOut: true, states };
-    }
-    await delay(Math.min(WAIT_FILE_POLL_MS, remaining), signal);
+    abortAll();
+    await Promise.allSettled(tasks);
+    return { outcome: first, outcomes: [first], timedOut: false };
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    abortAll();
   }
 }
 
@@ -681,6 +851,8 @@ async function terminalIsAlive(
 export default function (pi: ExtensionAPI) {
   const watches = new Map<string, UsageWatch>();
   const terminals = new Set<string>();
+  const resultPaths = new Map<string, string>();
+  const expectedTurns = new Map<string, number>();
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   let polling = false;
@@ -795,6 +967,8 @@ export default function (pi: ExtensionAPI) {
 
     const addresses = [...terminals];
     terminals.clear();
+    resultPaths.clear();
+    expectedTurns.clear();
     await Promise.allSettled(
       addresses.map((address) => closeTerminal(pi, address)),
     );
@@ -806,12 +980,12 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "herdr_subagent",
       label: "Herdr Subagent",
-      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). You can spawn multiple subagents first (in parallel), collect all their result file paths, then call wait_for_file_change with all of them to wait for whichever finishes first, and read that file for the response. The terminal stays alive after its turn finishes; use herdr_subagent_send with the returned address to send follow-up tasks. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
-      promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its result file path immediately.`,
+      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). You can spawn multiple subagents first (in parallel), collect all of their terminal addresses, then call herdr_subagent_wait with all of them to wait for whichever finishes first, and read the finished address's result file for the response. The terminal stays alive after its turn finishes; use herdr_subagent_send with the returned address to send follow-up tasks. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
+      promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its terminal address and result file path immediately.`,
       promptGuidelines: [
         `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
-        "herdr_subagent always returns immediately after spawning; you can spawn several subagents first, then call wait_for_file_change with all of their result file paths to wait for the first one that is ready, and read that file for its response.",
-        "To continue a subagent after it finishes its current turn, call herdr_subagent_send with its terminal address; each send returns a fresh result file path to wait on and read.",
+        "herdr_subagent always returns immediately after spawning; you can spawn several subagents first, then call herdr_subagent_wait with all of their terminal addresses to wait for the first one to finish, then read its result file for the response.",
+        "To continue a subagent after it finishes its current turn, call herdr_subagent_send with its terminal address; each send returns a fresh result file path, then call herdr_subagent_wait on that address and read the new result file.",
       ],
       parameters: createHerdrSubagentParams(enabledHarnesses),
 
@@ -875,9 +1049,15 @@ export default function (pi: ExtensionAPI) {
         if (!address)
           throw new Error("hc run did not return a terminal address.");
 
+        const initialTurn =
+          typeof runResult.turn === "number" ? runResult.turn : 0;
         terminals.add(address);
+        resultPaths.set(address, resultPath);
+        expectedTurns.set(address, initialTurn + 1);
         if (disposed) {
           terminals.delete(address);
+          resultPaths.delete(address);
+          expectedTurns.delete(address);
           await closeTerminal(pi, address);
           throw new Error("Session closed before the subagent could be used.");
         }
@@ -926,7 +1106,7 @@ export default function (pi: ExtensionAPI) {
           `Spawned ${harness} as ${address} in the background.`,
           summary.join("  "),
           `Result file: ${resultPath}`,
-          `Call wait_for_file_change with paths=["${resultPath}"] to wait until the result is ready, then read the file. Inspect progress with hc read ${address}.`,
+          `Call herdr_subagent_wait with addresses=["${address}"] to wait until the subagent finishes, then read the result file. Inspect progress with hc read ${address}.`,
         ];
         if (piSessionDir) {
           lines.push(
@@ -954,12 +1134,12 @@ export default function (pi: ExtensionAPI) {
       name: "herdr_subagent_send",
       label: "Herdr Subagent Send",
       description:
-        "Send a follow-up task to a subagent terminal previously spawned by herdr_subagent, after its current turn has finished. Returns a fresh result file path where the subagent will write its final response; wait for that file with wait_for_file_change, then read it. Does not accept tasks while the subagent is still working.",
+        "Send a follow-up task to a subagent terminal previously spawned by herdr_subagent, after its current turn has finished. Returns a fresh result file path where the subagent will write its final response; wait for the terminal with herdr_subagent_wait, then read the result file. Does not accept tasks while the subagent is still working.",
       promptSnippet:
         "Send a follow-up task to a herdr subagent terminal and return a fresh result file path.",
       promptGuidelines: [
-        "Use herdr_subagent_send to continue a subagent after its current turn has finished; wait for its current result file before sending another task.",
-        "Each herdr_subagent_send call returns a new result file path; wait for that file with wait_for_file_change and read it for the response.",
+        "Use herdr_subagent_send to continue a subagent after its current turn has finished; wait for it with herdr_subagent_wait before sending another task.",
+        "Each herdr_subagent_send call returns a new result file path; wait for the terminal with herdr_subagent_wait and read the new result file for the response.",
       ],
       parameters: Type.Object({
         address: Type.String({
@@ -1000,16 +1180,22 @@ export default function (pi: ExtensionAPI) {
             info.signal != null
           ) {
             terminals.delete(address);
+            resultPaths.delete(address);
+            expectedTurns.delete(address);
             throw new Error(
               `Subagent ${address} has exited and cannot receive more tasks.`,
             );
           }
           if (info.status?.state === "working") {
             throw new Error(
-              `Subagent ${address} is still working. Wait for its current result file with wait_for_file_change before sending another task.`,
+              `Subagent ${address} is still working. Wait for it with herdr_subagent_wait before sending another task.`,
             );
           }
         }
+
+        const previousExpected = expectedTurns.get(address);
+        const currentTurn =
+          typeof info?.turn === "number" ? info.turn : (previousExpected ?? 0);
 
         const resultDir = join(tmpdir(), "pi-herdr-subagent");
         mkdirSync(resultDir, { recursive: true });
@@ -1025,11 +1211,13 @@ export default function (pi: ExtensionAPI) {
           cwd: ctx.cwd,
           timeout: SPAWN_TIMEOUT_MS,
         });
+        resultPaths.set(address, resultPath);
+        expectedTurns.set(address, currentTurn + 1);
 
         const lines = [
           `Sent follow-up task to ${address}.`,
           `Result file: ${resultPath}`,
-          `Call wait_for_file_change with paths=["${resultPath}"] to wait until the result is ready, then read the file.`,
+          `Call herdr_subagent_wait with addresses=["${address}"] to wait until the subagent finishes, then read the new result file.`,
         ];
         return {
           content: [{ type: "text", text: lines.join("\n") }],
@@ -1042,17 +1230,21 @@ export default function (pi: ExtensionAPI) {
     });
   };
 
-  const registerWaitForFileChangeTool = () => {
+  const registerHerdrSubagentWaitTool = () => {
     pi.registerTool({
-      name: "wait_for_file_change",
-      label: "Wait For File Change",
+      name: "herdr_subagent_wait",
+      label: "Herdr Subagent Wait",
       description:
-        "Wait until any of the given files exists and is non-empty (size > 0), then return immediately with the first ready file. Useful for waiting on background subagent result files: after spawning several subagents, pass all of their result file paths at once to wait for whichever finishes first. Returns a timeout status instead of erroring if the deadline passes; call again to keep waiting.",
+        "Wait until any of the given herdr subagent terminals stops working (its current turn ends, it blocks, errors, or exits), using the agent status reported through hc. After spawning several subagents, pass all of their terminal addresses at once to wait for whichever finishes first. Returns a timeout status instead of erroring if the deadline passes; call again to keep waiting.",
       promptSnippet:
-        "Wait until any of the given files exists with size > 0 and return the first ready one.",
+        "Wait until any of the given herdr subagent terminals stops working and return the first finished one.",
+      promptGuidelines: [
+        "Use herdr_subagent_wait with the terminal addresses returned by herdr_subagent or herdr_subagent_send to wait until a subagent finishes its turn; then read its result file for the final response.",
+      ],
       parameters: Type.Object({
-        paths: Type.Array(Type.String(), {
-          description: "File paths to watch.",
+        addresses: Type.Array(Type.String(), {
+          description:
+            "Terminal addresses returned by herdr_subagent or herdr_subagent_send, e.g. t7.",
         }),
         timeout_ms: Type.Optional(
           Type.Number({
@@ -1062,15 +1254,23 @@ export default function (pi: ExtensionAPI) {
         ),
       }),
 
-      async execute(_toolCallId, params, signal) {
-        if (!Array.isArray(params.paths) || params.paths.length === 0) {
-          throw new Error("paths must contain at least one file path.");
+      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        if (!Array.isArray(params.addresses) || params.addresses.length === 0) {
+          throw new Error(
+            "addresses must contain at least one terminal address.",
+          );
         }
-        const paths = params.paths.map((value) => value.trim());
-        if (paths.some((value) => !value)) {
-          throw new Error("paths must not contain empty strings.");
+        const addresses = params.addresses.map((value) => value.trim());
+        if (addresses.some((value) => !value)) {
+          throw new Error("addresses must not contain empty strings.");
         }
-        let timeoutMs = DEFAULT_WAIT_FILE_TIMEOUT_MS;
+        const unknown = addresses.filter((address) => !terminals.has(address));
+        if (unknown.length > 0) {
+          throw new Error(
+            `Unknown subagent address${unknown.length === 1 ? "" : "es"}: ${unknown.join(", ")}. Only terminals spawned by herdr_subagent in this session can be waited on.`,
+          );
+        }
+        let timeoutMs = DEFAULT_WAIT_TIMEOUT_MS;
         if (params.timeout_ms !== undefined) {
           if (!Number.isFinite(params.timeout_ms) || params.timeout_ms <= 0) {
             throw new Error("timeout_ms must be a positive number.");
@@ -1078,40 +1278,117 @@ export default function (pi: ExtensionAPI) {
           timeoutMs = Math.floor(params.timeout_ms);
         }
 
-        const result = await waitForAnyFile(paths, timeoutMs, signal);
-        const details = {
-          paths,
-          ready: result.ready ?? null,
-          timedOut: result.timedOut,
-          states: result.states,
+        const targets = addresses.map((address) => ({
+          address,
+          expectedTurn: expectedTurns.get(address) ?? 1,
+        }));
+        const result = await waitForAnyTerminalTask(
+          pi,
+          targets,
+          timeoutMs,
+          signal,
+          ctx.cwd,
+        );
+
+        const summary = (outcome: TerminalWaitOutcome) => {
+          const parts = [`status=${outcome.status ?? "unknown"}`];
+          if (outcome.turn !== undefined) parts.push(`turn=${outcome.turn}`);
+          if (outcome.reason) parts.push(`reason=${outcome.reason}`);
+          if (outcome.exitCode != null) {
+            parts.push(`exit_code=${outcome.exitCode}`);
+          }
+          if (outcome.signal != null) {
+            parts.push(`signal=${outcome.signal}`);
+          }
+          return parts.join(", ");
         };
 
-        if (result.ready) {
+        if (result.timedOut) {
           const lines = [
-            `File ready: ${result.ready.path}`,
-            `Size: ${result.ready.size} bytes`,
-            `Modified: ${new Date(result.ready.mtimeMs).toISOString()}`,
+            `Timed out after ${timeoutMs}ms waiting for any subagent to stop working.`,
+            ...result.outcomes.map((outcome) =>
+              outcome.kind === "error"
+                ? `${outcome.address}: ${outcome.error ?? "failed to check status"}`
+                : `${outcome.address}: ${summary(outcome)}`,
+            ),
+            "Call herdr_subagent_wait again to keep waiting.",
           ];
           return {
             content: [{ type: "text", text: lines.join("\n") }],
-            details,
+            details: {
+              addresses,
+              ready: null,
+              timedOut: true,
+              outcomes: result.outcomes,
+            },
           };
         }
 
-        const lines = [
-          `Timed out after ${timeoutMs}ms waiting for any file to exist with size > 0.`,
-          ...result.states.map((state) =>
-            state.exists
-              ? `${state.path}: ${state.size} bytes${
-                  state.size === 0 ? " (empty)" : ""
-                }, modified ${new Date(state.mtimeMs).toISOString()}`
-              : `${state.path}: does not exist yet`,
-          ),
-          "Call wait_for_file_change again to keep waiting.",
-        ];
+        const outcome = result.outcome;
+        const resultPath = resultPaths.get(outcome.address);
+        const file = resultPath ? fileState(resultPath) : undefined;
+        const ready = {
+          address: outcome.address,
+          kind: outcome.kind,
+          status: outcome.status ?? null,
+          turn: outcome.turn ?? null,
+          reason: outcome.reason ?? null,
+          exitCode: outcome.exitCode ?? null,
+          signal: outcome.signal ?? null,
+          error: outcome.error ?? null,
+          resultPath: resultPath ?? null,
+          resultFile: file ?? null,
+        };
+        const lines: string[] = [];
+
+        if (outcome.kind === "error") {
+          lines.push(
+            `Could not wait for subagent ${outcome.address}: ${outcome.error ?? "unknown error"}`,
+          );
+        } else if (outcome.kind === "exited") {
+          lines.push(
+            `Subagent ${outcome.address} exited (${summary(outcome)}).`,
+          );
+        } else if (outcome.kind === "stopped") {
+          lines.push(
+            `Subagent ${outcome.address} stopped and needs attention (${summary(outcome)}).`,
+          );
+        } else {
+          lines.push(
+            `Subagent ${outcome.address} finished (${summary(outcome)}).`,
+          );
+        }
+
+        if (resultPath) {
+          if (file && isFileReady(file)) {
+            lines.push(
+              `Result file: ${resultPath} (${file.size} bytes); read it for the final response.`,
+            );
+          } else {
+            lines.push(
+              `Result file: ${resultPath} (${file?.exists ? "empty" : "missing"}).`,
+            );
+          }
+        }
+
+        if (outcome.kind !== "error" && !(file && isFileReady(file))) {
+          const terminalText = await readTerminal(pi, outcome.address, {
+            signal,
+            cwd: ctx.cwd,
+          });
+          if (terminalText?.trim()) {
+            lines.push("", "[terminal fallback]", terminalText);
+          }
+        }
+
         return {
           content: [{ type: "text", text: lines.join("\n") }],
-          details,
+          details: {
+            addresses,
+            ready,
+            timedOut: false,
+            outcomes: result.outcomes,
+          },
         };
       },
     });
@@ -1156,7 +1433,7 @@ export default function (pi: ExtensionAPI) {
 
   registerHerdrSubagentTool();
   registerHerdrSubagentSendTool();
-  registerWaitForFileChangeTool();
+  registerHerdrSubagentWaitTool();
 
   pi.registerCommand("herdr-harnesses", {
     description:
