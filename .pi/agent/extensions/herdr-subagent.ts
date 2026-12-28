@@ -7,7 +7,7 @@
  * child receives its task as the initial prompt and writes its final response
  * to a unique result file; the tool returns immediately with the terminal
  * address and result file path so the orchestrating model can wait for and
- * read the result itself.
+ * read the result itself (using the companion wait_for_file_change tool).
  */
 
 import type {
@@ -31,6 +31,8 @@ import { Type } from "typebox";
 const HC_TIMEOUT_MS = 30_000;
 const SPAWN_TIMEOUT_MS = 90_000;
 const READ_LINES = 100;
+const WAIT_FILE_POLL_MS = 250;
+const DEFAULT_WAIT_FILE_TIMEOUT_MS = 120_000;
 
 const HARNESSES = ["claude", "agy", "pi"] as const;
 type Harness = (typeof HARNESSES)[number];
@@ -586,6 +588,71 @@ async function readTerminal(
   }
 }
 
+interface FileState {
+  path: string;
+  exists: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+function fileState(path: string): FileState {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile()) {
+      return { path, exists: false, size: 0, mtimeMs: 0 };
+    }
+    return { path, exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
+  } catch {
+    return { path, exists: false, size: 0, mtimeMs: 0 };
+  }
+}
+
+function isFileReady(state: FileState): boolean {
+  return state.exists && state.size > 0;
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Cancelled"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function waitForAnyFile(
+  paths: readonly string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{
+  ready: FileState | undefined;
+  timedOut: boolean;
+  states: FileState[];
+}> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const states = paths.map(fileState);
+    const ready = states.find(isFileReady);
+    if (ready) {
+      return { ready, timedOut: false, states };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return { ready: undefined, timedOut: true, states };
+    }
+    await delay(Math.min(WAIT_FILE_POLL_MS, remaining), signal);
+  }
+}
+
 async function terminalIsAlive(
   pi: ExtensionAPI,
   address: string,
@@ -737,11 +804,11 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "herdr_subagent",
       label: "Herdr Subagent",
-      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). Use bash tools to wait for the result file to appear, then read it. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
+      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal as a background job. Returns immediately with the terminal address and the result file path where the agent writes its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). You can spawn multiple subagents first (in parallel), collect all their result file paths, then call wait_for_file_change with all of them to wait for whichever finishes first, and read that file for the response. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
       promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its result file path immediately.`,
       promptGuidelines: [
         `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
-        "herdr_subagent always returns immediately after spawning; use bash tools to wait for the returned result file to be written, then read it for the response.",
+        "herdr_subagent always returns immediately after spawning; you can spawn several subagents first, then call wait_for_file_change with all of their result file paths to wait for the first one that is ready, and read that file for its response.",
       ],
       parameters: createHerdrSubagentParams(enabledHarnesses),
 
@@ -856,7 +923,7 @@ export default function (pi: ExtensionAPI) {
           `Spawned ${harness} as ${address} in the background.`,
           summary.join("  "),
           `Result file: ${resultPath}`,
-          `You can wait for the result file with bash tools (for example, poll until it exists and is non-empty), then read it. Inspect progress with hc read ${address}.`,
+          `Call wait_for_file_change with paths=["${resultPath}"] to wait until the result is ready, then read the file. Inspect progress with hc read ${address}.`,
         ];
         if (piSessionDir) {
           lines.push(
@@ -874,6 +941,84 @@ export default function (pi: ExtensionAPI) {
             firstMessage: firstMessage ?? null,
             terminal: runResult,
           },
+        };
+      },
+    });
+  };
+
+  const registerWaitForFileChangeTool = () => {
+    pi.registerTool({
+      name: "wait_for_file_change",
+      label: "Wait For File Change",
+      description:
+        "Wait until any of the given files exists and is non-empty (size > 0), then return immediately with the first ready file. Useful for waiting on background subagent result files: after spawning several subagents, pass all of their result file paths at once to wait for whichever finishes first. Returns a timeout status instead of erroring if the deadline passes; call again to keep waiting.",
+      promptSnippet:
+        "Wait until any of the given files exists with size > 0 and return the first ready one.",
+      parameters: Type.Object({
+        paths: Type.Array(Type.String(), {
+          description: "File paths to watch.",
+        }),
+        timeout_ms: Type.Optional(
+          Type.Number({
+            description:
+              "Maximum time to wait in milliseconds. Defaults to 120000 (2 minutes).",
+          }),
+        ),
+      }),
+
+      async execute(_toolCallId, params, signal) {
+        if (!Array.isArray(params.paths) || params.paths.length === 0) {
+          throw new Error("paths must contain at least one file path.");
+        }
+        const paths = params.paths.map((value) => value.trim());
+        if (paths.some((value) => !value)) {
+          throw new Error("paths must not contain empty strings.");
+        }
+        let timeoutMs = DEFAULT_WAIT_FILE_TIMEOUT_MS;
+        if (params.timeout_ms !== undefined) {
+          if (
+            !Number.isFinite(params.timeout_ms) ||
+            params.timeout_ms <= 0
+          ) {
+            throw new Error("timeout_ms must be a positive number.");
+          }
+          timeoutMs = Math.floor(params.timeout_ms);
+        }
+
+        const result = await waitForAnyFile(paths, timeoutMs, signal);
+        const details = {
+          paths,
+          ready: result.ready ?? null,
+          timedOut: result.timedOut,
+          states: result.states,
+        };
+
+        if (result.ready) {
+          const lines = [
+            `File ready: ${result.ready.path}`,
+            `Size: ${result.ready.size} bytes`,
+            `Modified: ${new Date(result.ready.mtimeMs).toISOString()}`,
+          ];
+          return {
+            content: [{ type: "text", text: lines.join("\n") }],
+            details,
+          };
+        }
+
+        const lines = [
+          `Timed out after ${timeoutMs}ms waiting for any file to exist with size > 0.`,
+          ...result.states.map((state) =>
+            state.exists
+              ? `${state.path}: ${state.size} bytes${
+                  state.size === 0 ? " (empty)" : ""
+                }, modified ${new Date(state.mtimeMs).toISOString()}`
+              : `${state.path}: does not exist yet`,
+          ),
+          "Call wait_for_file_change again to keep waiting.",
+        ];
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details,
         };
       },
     });
@@ -917,6 +1062,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   registerHerdrSubagentTool();
+  registerWaitForFileChangeTool();
 
   pi.registerCommand("herdr-harnesses", {
     description:
