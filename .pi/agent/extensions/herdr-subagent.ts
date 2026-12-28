@@ -542,15 +542,53 @@ function isExecutable(filePath: string): boolean {
  * Resolve a bare command against Pi's PATH. The herdr-core server may have a
  * minimal PATH that does not include tools like mise-installed `pi`, so pass
  * the resolved absolute path when spawning locally.
+ *
+ * Prefer mise's command wrapper when available: the herdr server starts
+ * children with its own minimal environment, so wrapper-configured env (for
+ * example the `GIT_CONFIG_*` values in `[wrappers.*]`) is only applied when
+ * the harness is launched through its wrapper shim.
  */
 function resolveCommand(command: string): string {
   if (!command || command.includes("/") || command.includes("\\")) {
     return command;
   }
 
+  const pathValue = process.env.PATH;
+  if (pathValue) {
+    const extensions =
+      process.platform === "win32"
+        ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM")
+            .split(";")
+            .filter(Boolean)
+        : [""];
+
+    for (const dir of pathValue.split(delimiter)) {
+      if (!dir) continue;
+      for (const ext of extensions) {
+        const candidate = join(dir, `${command}${ext}`);
+        if (isExecutable(candidate)) return candidate;
+      }
+    }
+  }
+
+  // Nested subagents may not have the mise wrapper directory on PATH, and the
+  // herdr server's minimal PATH does not include mise installs at all. Fall
+  // back to the wrapper shim so its configured env is still applied.
+  const miseWrapper = join(
+    homedir(),
+    ".local",
+    "share",
+    "mise",
+    "command-wrappers",
+    "bin",
+    command,
+  );
+  if (isExecutable(miseWrapper)) return miseWrapper;
+
   // The current Pi process may have been started from Herdr's minimal PATH
   // environment, where `pi` is not discoverable. Its executable path is still
-  // the exact Pi binary that should be launched.
+  // the exact Pi binary that should be launched, though it bypasses any mise
+  // wrapper env if the wrapper above is unavailable.
   if (command === "pi") {
     const current = process.execPath;
     const name = basename(current)
@@ -559,23 +597,6 @@ function resolveCommand(command: string): string {
     if (name === "pi" && isExecutable(current)) return current;
   }
 
-  const pathValue = process.env.PATH;
-  if (!pathValue) return command;
-
-  const extensions =
-    process.platform === "win32"
-      ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM")
-          .split(";")
-          .filter(Boolean)
-      : [""];
-
-  for (const dir of pathValue.split(delimiter)) {
-    if (!dir) continue;
-    for (const ext of extensions) {
-      const candidate = join(dir, `${command}${ext}`);
-      if (isExecutable(candidate)) return candidate;
-    }
-  }
   return command;
 }
 
