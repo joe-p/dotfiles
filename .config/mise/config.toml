@@ -50,6 +50,7 @@ agy = { version = "latest", lazy = true }
 "go:github.com/joe-p/algorand-cli-go/cmd/algorand" = { version = "0.3.0", lazy = true, lazy_bins = ["algorand"] }
 "github:qu8n/mddog" = { version = "latest", lazy = true, lazy_bins = ["mdd"] }
 "github:zenbu-labs/terminal-browser" = { version = "latest", lazy = true, lazy_bins = ["terminal-browser"] }
+gdu = "latest"
 
 [wrappers.claude]
 command = "claude"
