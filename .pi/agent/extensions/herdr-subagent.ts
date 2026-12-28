@@ -1,13 +1,17 @@
 /**
  * Herdr subagent integration.
  *
- * Spawns an interactive coding-agent harness (claude, agy, or pi) in a
- * persistent herdr-core terminal as a child of the current Pi terminal. The
+ * Spawns an interactive coding-agent harness in a persistent herdr-core
+ * terminal as a child of the current Pi terminal. Only the pi harness is
+ * enabled by default; enable claude or agy with `/herdr-harnesses enable`. The
  * child receives its task as the initial prompt and writes its final response
  * to a unique result file, which this tool returns to Pi.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import {
@@ -20,7 +24,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
-import { Type, type Static } from "typebox";
+import { Type } from "typebox";
 
 const HC_TIMEOUT_MS = 30_000;
 const SPAWN_TIMEOUT_MS = 90_000;
@@ -32,6 +36,21 @@ const READ_LINES = 100;
 
 const HARNESSES = ["claude", "agy", "pi"] as const;
 type Harness = (typeof HARNESSES)[number];
+const DEFAULT_ENABLED_HARNESSES: readonly Harness[] = ["pi"];
+
+function normalizeEnabledHarnesses(values: readonly string[]): Harness[] {
+  const enabled = new Set<Harness>(["pi"]);
+  for (const value of values) {
+    if ((HARNESSES as readonly string[]).includes(value)) {
+      enabled.add(value as Harness);
+    }
+  }
+  // Pi is always enabled and listed first.
+  return [
+    "pi",
+    ...HARNESSES.filter((harness) => harness !== "pi" && enabled.has(harness)),
+  ];
+}
 
 interface ExecResultLike {
   stdout: string;
@@ -86,35 +105,49 @@ interface HerdrTerminalInfo {
 // Status words a harness uses to report that the current turn is over.
 const TERMINAL_STATUS_WORDS = new Set(["done", "blocked", "error"]);
 
-const HerdrSubagentParams = Type.Object({
-  harness: StringEnum(HARNESSES, {
-    description:
-      "Interactive coding-agent harness to launch in the herdr terminal.",
-  }),
-  task: Type.String({
-    description:
-      "Task or prompt for the subagent. It is passed as the initial prompt; a final-response file instruction is appended automatically.",
-  }),
-  model: Type.Optional(
-    Type.String({
+function createHerdrSubagentParams(enabled: readonly Harness[]) {
+  return Type.Object({
+    harness: StringEnum([...enabled], {
       description:
-        "Model to use (passed as --model; pi accepts provider/model or model:id forms).",
+        "Interactive coding-agent harness to launch in the herdr terminal.",
     }),
-  ),
-  reasoning_effort: Type.Optional(
-    Type.String({
-      description: "Reasoning effort (claude/agy: --effort, pi: --thinking).",
-    }),
-  ),
-  background: Type.Optional(
-    Type.Boolean({
+    task: Type.String({
       description:
-        "Return immediately after spawning instead of waiting for the response. Defaults to false.",
+        "Task or prompt for the subagent. It is passed as the initial prompt; a final-response file instruction is appended automatically.",
     }),
-  ),
-});
+    model: Type.Optional(
+      Type.String({
+        description:
+          "Model to use (passed as --model; pi accepts provider/model or model:id forms).",
+      }),
+    ),
+    reasoning_effort: Type.Optional(
+      Type.String({
+        description: "Reasoning effort (claude/agy: --effort, pi: --thinking).",
+      }),
+    ),
+    background: Type.Optional(
+      Type.Boolean({
+        description:
+          "Return immediately after spawning instead of waiting for the response. Defaults to false.",
+      }),
+    ),
+  });
+}
 
-type HerdrSubagentInput = Static<typeof HerdrSubagentParams>;
+interface HerdrSubagentInput {
+  harness: Harness;
+  task: string;
+  model?: string;
+  reasoning_effort?: string;
+  background?: boolean;
+}
+
+function formatHarnessChoices(enabled: readonly Harness[]): string {
+  if (enabled.length <= 1) return enabled[0] ?? "pi";
+  if (enabled.length === 2) return `${enabled[0]} or ${enabled[1]}`;
+  return `${enabled.slice(0, -1).join(", ")}, or ${enabled[enabled.length - 1]}`;
+}
 
 interface UsageTotals {
   input: number;
@@ -330,8 +363,7 @@ function readSubagentUsage(sessionDir: string): SubagentUsageBucket[] {
       } else if (entry.type === "usage" && entry.usage) {
         const provider =
           typeof entry.provider === "string" ? entry.provider : "subagent";
-        const model =
-          typeof entry.model === "string" ? entry.model : "unknown";
+        const model = typeof entry.model === "string" ? entry.model : "unknown";
         add(provider, model, entry.usage);
       } else if (
         (entry.type === "compaction" || entry.type === "branch_summary") &&
@@ -855,6 +887,7 @@ export default function (pi: ExtensionAPI) {
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   let polling = false;
+  let enabledHarnesses = normalizeEnabledHarnesses(DEFAULT_ENABLED_HARNESSES);
 
   const stopWatchTimer = () => {
     if (watchTimer) clearInterval(watchTimer);
@@ -970,135 +1003,238 @@ export default function (pi: ExtensionAPI) {
     );
   });
 
-  pi.registerTool({
-    name: "herdr_subagent",
-    label: "Herdr Subagent",
-    description:
-      "Spawn a claude, agy, or pi subagent in a persistent herdr terminal and return its final response. By default it waits until the agent finishes, reads the response file the agent was asked to write, and returns it; set background=true to return the terminal address and result file path immediately. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.",
-    promptSnippet:
-      "Delegate a task to claude, agy, or pi in a persistent herdr terminal and receive its final response.",
-    promptGuidelines: [
-      "Use herdr_subagent to delegate work to a fresh claude, agy, or pi agent without ending the current Pi session.",
-      "The default call waits for the response. Use background=true only when you want to continue working immediately; the result is written to the returned result file path.",
-    ],
-    parameters: HerdrSubagentParams,
+  const registerHerdrSubagentTool = () => {
+    const harnessChoices = formatHarnessChoices(enabledHarnesses);
+    const enabledList = enabledHarnesses.join(", ");
+    pi.registerTool({
+      name: "herdr_subagent",
+      label: "Herdr Subagent",
+      description: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its final response. Enabled harnesses: ${enabledList} (configure with /herdr-harnesses). By default it waits until the agent finishes, reads the response file the agent was asked to write, and returns it; set background=true to return the terminal address and result file path immediately. The terminal is a child of the current Pi terminal and is left alive for inspection or follow-up until the parent session closes, at which point Pi closes it via hc.`,
+      promptSnippet: `Delegate a task to ${harnessChoices} in a persistent herdr terminal and receive its final response.`,
+      promptGuidelines: [
+        `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
+        "The default call waits for the response. Use background=true only when you want to continue working immediately; the result is written to the returned result file path.",
+      ],
+      parameters: createHerdrSubagentParams(enabledHarnesses),
 
-    async execute(
-      _toolCallId,
-      params: HerdrSubagentInput,
-      signal,
-      _onUpdate,
-      ctx,
-    ) {
-      const task = params.task.trim();
-      if (!task) throw new Error("task is required.");
-
-      const harness = params.harness as Harness;
-      const model = params.model?.trim() || undefined;
-      const effort = params.reasoning_effort?.trim() || undefined;
-      const background = params.background === true;
-
-      const resultDir = join(tmpdir(), "pi-herdr-subagent");
-      mkdirSync(resultDir, { recursive: true });
-      const resultPath = join(resultDir, `${randomUUID()}.md`);
-      const piSessionDir =
-        harness === "pi"
-          ? join(resultDir, `session-${randomUUID()}`)
-          : undefined;
-      if (piSessionDir) mkdirSync(piSessionDir, { recursive: true });
-
-      const prompt = [
-        task,
-        "",
-        `When you have completed this task, write your final response to ${resultPath}. Write only the final response, not progress notes.`,
-      ].join("\n");
-
-      const command = resolveCommand(harness);
-      const argv = [
-        command,
-        ...buildHarnessArgs(harness, prompt, model, effort, piSessionDir),
-      ];
-
-      const currentTerminal = process.env.HC_TERMINAL_ID?.trim() || undefined;
-      const hcArgs = ["run", "--bg", "--json", "--no-notify"];
-      if (currentTerminal) {
-        hcArgs.push("--parent", currentTerminal);
-      } else {
-        hcArgs.push("--no-parent");
-      }
-      hcArgs.push("--cwd", ctx.cwd, "--", ...argv);
-
-      const runResult = await runHcJson<HerdrRunResult>(pi, hcArgs, {
+      async execute(
+        _toolCallId,
+        params: HerdrSubagentInput,
         signal,
-        cwd: ctx.cwd,
-        timeout: SPAWN_TIMEOUT_MS,
-      });
+        _onUpdate,
+        ctx,
+      ) {
+        const task = params.task.trim();
+        if (!task) throw new Error("task is required.");
 
-      const address =
-        typeof runResult.address === "string" ? runResult.address : undefined;
-      if (!address)
-        throw new Error("hc run did not return a terminal address.");
-
-      terminals.add(address);
-      if (disposed) {
-        terminals.delete(address);
-        await closeTerminal(pi, address);
-        throw new Error("Session closed before the subagent could be used.");
-      }
-
-      const summary = [`address=${address}`, `harness=${harness}`];
-      if (model) summary.push(`model=${model}`);
-      if (effort) summary.push(`reasoning_effort=${effort}`);
-      if (runResult.name) summary.push(`name=${runResult.name}`);
-      if (runResult.cwd) summary.push(`cwd=${runResult.cwd}`);
-
-      const firstMessage = runResult.first_message;
-      if (firstMessage?.sent === false) {
-        const terminalText = await readTerminal(pi, address, {
-          signal,
-          cwd: ctx.cwd,
-        });
-        const lines = [
-          `Spawned ${harness} as ${address}, but the first task message was NOT sent${
-            firstMessage.reason ? ` (${firstMessage.reason})` : ""
-          }.`,
-          summary.join("  "),
-          `Result file: ${resultPath}`,
-        ];
-        if (terminalText?.trim()) {
-          lines.push("", "[terminal fallback]", terminalText);
-        }
-        return {
-          content: [{ type: "text", text: lines.join("\n") }],
-          details: {
-            address,
-            harness,
-            model: model ?? null,
-            reasoningEffort: effort ?? null,
-            resultPath,
-            background,
-            firstMessage,
-            usedResultFile: false,
-            terminal: runResult,
-          },
-        };
-      }
-
-      if (background) {
-        if (piSessionDir) {
-          trackSessionUsage(piSessionDir, address, harness);
-        }
-        const lines = [
-          `Spawned ${harness} as ${address} in the background.`,
-          summary.join("  "),
-          `Result file: ${resultPath}`,
-          `Read the result file after the agent finishes, or inspect it with hc read ${address}.`,
-        ];
-        if (piSessionDir) {
-          lines.push(
-            "Its usage will be added to this session's cost totals when it finishes.",
+        const harness = params.harness as Harness;
+        if (!enabledHarnesses.includes(harness)) {
+          throw new Error(
+            `Harness "${harness}" is disabled. Enable it with /herdr-harnesses enable ${harness}. Enabled harnesses: ${enabledHarnesses.join(", ")}.`,
           );
         }
+        const model = params.model?.trim() || undefined;
+        const effort = params.reasoning_effort?.trim() || undefined;
+        const background = params.background === true;
+
+        const resultDir = join(tmpdir(), "pi-herdr-subagent");
+        mkdirSync(resultDir, { recursive: true });
+        const resultPath = join(resultDir, `${randomUUID()}.md`);
+        const piSessionDir =
+          harness === "pi"
+            ? join(resultDir, `session-${randomUUID()}`)
+            : undefined;
+        if (piSessionDir) mkdirSync(piSessionDir, { recursive: true });
+
+        const prompt = [
+          task,
+          "",
+          `When you have completed this task, write your final response to ${resultPath}. Write only the final response, not progress notes.`,
+        ].join("\n");
+
+        const command = resolveCommand(harness);
+        const argv = [
+          command,
+          ...buildHarnessArgs(harness, prompt, model, effort, piSessionDir),
+        ];
+
+        const currentTerminal = process.env.HC_TERMINAL_ID?.trim() || undefined;
+        const hcArgs = ["run", "--bg", "--json", "--no-notify"];
+        if (currentTerminal) {
+          hcArgs.push("--parent", currentTerminal);
+        } else {
+          hcArgs.push("--no-parent");
+        }
+        hcArgs.push("--cwd", ctx.cwd, "--", ...argv);
+
+        const runResult = await runHcJson<HerdrRunResult>(pi, hcArgs, {
+          signal,
+          cwd: ctx.cwd,
+          timeout: SPAWN_TIMEOUT_MS,
+        });
+
+        const address =
+          typeof runResult.address === "string" ? runResult.address : undefined;
+        if (!address)
+          throw new Error("hc run did not return a terminal address.");
+
+        terminals.add(address);
+        if (disposed) {
+          terminals.delete(address);
+          await closeTerminal(pi, address);
+          throw new Error("Session closed before the subagent could be used.");
+        }
+
+        const summary = [`address=${address}`, `harness=${harness}`];
+        if (model) summary.push(`model=${model}`);
+        if (effort) summary.push(`reasoning_effort=${effort}`);
+        if (runResult.name) summary.push(`name=${runResult.name}`);
+        if (runResult.cwd) summary.push(`cwd=${runResult.cwd}`);
+
+        const firstMessage = runResult.first_message;
+        if (firstMessage?.sent === false) {
+          const terminalText = await readTerminal(pi, address, {
+            signal,
+            cwd: ctx.cwd,
+          });
+          const lines = [
+            `Spawned ${harness} as ${address}, but the first task message was NOT sent${
+              firstMessage.reason ? ` (${firstMessage.reason})` : ""
+            }.`,
+            summary.join("  "),
+            `Result file: ${resultPath}`,
+          ];
+          if (terminalText?.trim()) {
+            lines.push("", "[terminal fallback]", terminalText);
+          }
+          return {
+            content: [{ type: "text", text: lines.join("\n") }],
+            details: {
+              address,
+              harness,
+              model: model ?? null,
+              reasoningEffort: effort ?? null,
+              resultPath,
+              background,
+              firstMessage,
+              usedResultFile: false,
+              terminal: runResult,
+            },
+          };
+        }
+
+        if (background) {
+          if (piSessionDir) {
+            trackSessionUsage(piSessionDir, address, harness);
+          }
+          const lines = [
+            `Spawned ${harness} as ${address} in the background.`,
+            summary.join("  "),
+            `Result file: ${resultPath}`,
+            `Read the result file after the agent finishes, or inspect it with hc read ${address}.`,
+          ];
+          if (piSessionDir) {
+            lines.push(
+              "Its usage will be added to this session's cost totals when it finishes.",
+            );
+          }
+          return {
+            content: [{ type: "text", text: lines.join("\n") }],
+            details: {
+              address,
+              harness,
+              model: model ?? null,
+              reasoningEffort: effort ?? null,
+              resultPath,
+              background: true,
+              firstMessage: firstMessage ?? null,
+              terminal: runResult,
+            },
+          };
+        }
+
+        const waitResult = await waitForSubagentTurn(pi, address, resultPath, {
+          signal,
+          cwd: ctx.cwd,
+        });
+
+        const fileText = readResultFile(resultPath);
+        let responseText: string | undefined;
+        let usedResultFile = false;
+        let responseSource: "result-file" | "terminal" | "none" = "none";
+
+        if (fileText !== undefined) {
+          responseText = fileText;
+          usedResultFile = true;
+          responseSource = "result-file";
+        } else {
+          const terminalText = await readTerminal(pi, address, {
+            signal,
+            cwd: ctx.cwd,
+          });
+          if (terminalText?.trim()) {
+            responseText = terminalText;
+            responseSource = "terminal";
+          }
+        }
+
+        const truncated = responseText ? truncateText(responseText) : undefined;
+        const ended = waitResult.ended !== false;
+        const status = waitResult.status ?? waitResult.reason ?? "unknown";
+
+        let usageBuckets: SubagentUsageBucket[] = [];
+        if (piSessionDir) {
+          // A result-file early return can race ahead of the child's final
+          // assistant message, so make sure the terminal is settled first.
+          let settled = ended && waitResult.reason !== "result_file";
+          if (ended && !settled) {
+            settled = await waitForTerminalSettled(pi, address, {
+              signal,
+              cwd: ctx.cwd,
+              timeoutMs: 10_000,
+            });
+          }
+          if (settled) {
+            usageBuckets = readSubagentUsage(piSessionDir);
+            if (
+              usageBuckets.length > 0 &&
+              recordSubagentUsage(pi, usageBuckets, `pi:${address}`)
+            ) {
+              pi.events.emit("cost:changed", {});
+            }
+            // Keep watching for late usage written by nested background
+            // subagents after this child's own turn finished.
+            trackSessionUsage(piSessionDir, address, harness, usageBuckets);
+          } else {
+            // The child is still running after the wait timed out. Keep watching
+            // in the background so its usage still lands in the session totals.
+            trackSessionUsage(piSessionDir, address, harness);
+          }
+        }
+
+        const lines = [
+          `Spawned ${harness} as ${address}.`,
+          summary.join("  "),
+          `Status: ${status}${ended ? "" : " (still running; wait timed out)"}`,
+          `Result file: ${resultPath}${
+            usedResultFile ? "" : " (not found; used terminal fallback)"
+          }`,
+        ];
+        if (waitResult.reason) lines.push(`Wait reason: ${waitResult.reason}`);
+        if (waitResult.from) lines.push(`Message from: ${waitResult.from}`);
+        if (usageBuckets.length > 0) {
+          lines.push(
+            `Subagent cost: ${formatUsd(totalUsageCost(usageBuckets))}`,
+          );
+        }
+        lines.push("");
+        if (responseSource === "terminal") {
+          lines.push("[terminal fallback]", truncated?.text ?? "(empty)");
+        } else {
+          lines.push(truncated?.text ?? "(no response captured)");
+        }
+        if (truncated?.truncated) lines.push("", "[response truncated]");
+
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: {
@@ -1107,112 +1243,184 @@ export default function (pi: ExtensionAPI) {
             model: model ?? null,
             reasoningEffort: effort ?? null,
             resultPath,
-            background: true,
+            background: false,
             firstMessage: firstMessage ?? null,
+            wait: waitResult,
+            responseSource,
+            responseChars: responseText?.length ?? 0,
+            truncated: truncated?.truncated ?? false,
+            subagentUsage: usageBuckets,
+            subagentCost: totalUsageCost(usageBuckets),
             terminal: runResult,
           },
         };
-      }
+      },
+    });
+  };
 
-      const waitResult = await waitForSubagentTurn(pi, address, resultPath, {
-        signal,
-        cwd: ctx.cwd,
-      });
+  const HARNESSES_ENTRY_TYPE = "herdr-harnesses-config";
 
-      const fileText = readResultFile(resultPath);
-      let responseText: string | undefined;
-      let usedResultFile = false;
-      let responseSource: "result-file" | "terminal" | "none" = "none";
+  const persistHarnesses = () => {
+    pi.appendEntry<{ enabledHarnesses: Harness[] }>(HARNESSES_ENTRY_TYPE, {
+      enabledHarnesses: [...enabledHarnesses],
+    });
+  };
 
-      if (fileText !== undefined) {
-        responseText = fileText;
-        usedResultFile = true;
-        responseSource = "result-file";
-      } else {
-        const terminalText = await readTerminal(pi, address, {
-          signal,
-          cwd: ctx.cwd,
-        });
-        if (terminalText?.trim()) {
-          responseText = terminalText;
-          responseSource = "terminal";
+  const restoreHarnessesFromBranch = (ctx: ExtensionContext) => {
+    let saved: string[] | undefined;
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (
+        entry.type === "custom" &&
+        entry.customType === HARNESSES_ENTRY_TYPE
+      ) {
+        const data = entry.data as { enabledHarnesses?: unknown } | undefined;
+        if (data && Array.isArray(data.enabledHarnesses)) {
+          saved = data.enabledHarnesses.filter(
+            (value): value is string => typeof value === "string",
+          );
         }
       }
+    }
+    enabledHarnesses = normalizeEnabledHarnesses(
+      saved ?? DEFAULT_ENABLED_HARNESSES,
+    );
+    registerHerdrSubagentTool();
+  };
 
-      const truncated = responseText ? truncateText(responseText) : undefined;
-      const ended = waitResult.ended !== false;
-      const status = waitResult.status ?? waitResult.reason ?? "unknown";
+  pi.on("session_start", async (_event, ctx) => {
+    restoreHarnessesFromBranch(ctx);
+  });
 
-      let usageBuckets: SubagentUsageBucket[] = [];
-      if (piSessionDir) {
-        // A result-file early return can race ahead of the child's final
-        // assistant message, so make sure the terminal is settled first.
-        let settled = ended && waitResult.reason !== "result_file";
-        if (ended && !settled) {
-          settled = await waitForTerminalSettled(pi, address, {
-            signal,
-            cwd: ctx.cwd,
-            timeoutMs: 10_000,
-          });
+  pi.on("session_tree", async (_event, ctx) => {
+    restoreHarnessesFromBranch(ctx);
+  });
+
+  registerHerdrSubagentTool();
+
+  pi.registerCommand("herdr-harnesses", {
+    description:
+      "Enable or disable non-pi herdr subagent harnesses (default: pi only)",
+    getArgumentCompletions: (prefix: string) => {
+      const trimmed = prefix.trimStart();
+      const parts = trimmed.split(/\s+/).filter(Boolean);
+      const actions = ["status", "enable", "disable", "reset"];
+      if (
+        parts.length === 0 ||
+        (parts.length === 1 && !trimmed.endsWith(" "))
+      ) {
+        const current = (parts[0] ?? "").toLowerCase();
+        const matches = actions.filter((action) => action.startsWith(current));
+        return matches.length > 0
+          ? matches.map((action) => ({
+              value:
+                action === "enable" || action === "disable"
+                  ? `${action} `
+                  : action,
+              label: action,
+            }))
+          : null;
+      }
+      const action = (parts[0] ?? "").toLowerCase();
+      if (action !== "enable" && action !== "disable") return null;
+      const endsWithSpace = trimmed.endsWith(" ");
+      const current = endsWithSpace ? "" : (parts.at(-1) ?? "").toLowerCase();
+      const prior = parts.slice(
+        1,
+        endsWithSpace ? parts.length : Math.max(1, parts.length - 1),
+      );
+      const used = new Set(prior.map((part) => part.toLowerCase()));
+      const names = HARNESSES.filter(
+        (harness) =>
+          harness !== "pi" && !used.has(harness) && harness.startsWith(current),
+      );
+      if (names.length === 0) return null;
+      const base = endsWithSpace
+        ? trimmed
+        : trimmed.slice(0, trimmed.length - current.length);
+      return names.map((harness) => ({
+        value: `${base}${harness}`,
+        label: harness,
+      }));
+    },
+    handler: async (args, ctx) => {
+      const parts = args.trim().split(/\s+/).filter(Boolean);
+      const action = (parts[0] ?? "").toLowerCase();
+      const usage =
+        "Usage: /herdr-harnesses [enable|disable <harness...> | reset]";
+
+      const showStatus = () => {
+        const disabled = HARNESSES.filter(
+          (harness) => !enabledHarnesses.includes(harness),
+        );
+        const lines = [
+          `Enabled herdr harnesses: ${enabledHarnesses.join(", ")}.`,
+        ];
+        if (disabled.length > 0) {
+          lines.push(
+            `Disabled: ${disabled.join(", ")}. Enable with /herdr-harnesses enable ${disabled.join(" ")}`,
+          );
         }
-        if (settled) {
-          usageBuckets = readSubagentUsage(piSessionDir);
-          if (
-            usageBuckets.length > 0 &&
-            recordSubagentUsage(pi, usageBuckets, `pi:${address}`)
-          ) {
-            pi.events.emit("cost:changed", {});
-          }
-          // Keep watching for late usage written by nested background
-          // subagents after this child's own turn finished.
-          trackSessionUsage(piSessionDir, address, harness, usageBuckets);
-        } else {
-          // The child is still running after the wait timed out. Keep watching
-          // in the background so its usage still lands in the session totals.
-          trackSessionUsage(piSessionDir, address, harness);
-        }
-      }
-
-      const lines = [
-        `Spawned ${harness} as ${address}.`,
-        summary.join("  "),
-        `Status: ${status}${ended ? "" : " (still running; wait timed out)"}`,
-        `Result file: ${resultPath}${
-          usedResultFile ? "" : " (not found; used terminal fallback)"
-        }`,
-      ];
-      if (waitResult.reason) lines.push(`Wait reason: ${waitResult.reason}`);
-      if (waitResult.from) lines.push(`Message from: ${waitResult.from}`);
-      if (usageBuckets.length > 0) {
-        lines.push(`Subagent cost: ${formatUsd(totalUsageCost(usageBuckets))}`);
-      }
-      lines.push("");
-      if (responseSource === "terminal") {
-        lines.push("[terminal fallback]", truncated?.text ?? "(empty)");
-      } else {
-        lines.push(truncated?.text ?? "(no response captured)");
-      }
-      if (truncated?.truncated) lines.push("", "[response truncated]");
-
-      return {
-        content: [{ type: "text", text: lines.join("\n") }],
-        details: {
-          address,
-          harness,
-          model: model ?? null,
-          reasoningEffort: effort ?? null,
-          resultPath,
-          background: false,
-          firstMessage: firstMessage ?? null,
-          wait: waitResult,
-          responseSource,
-          responseChars: responseText?.length ?? 0,
-          truncated: truncated?.truncated ?? false,
-          subagentUsage: usageBuckets,
-          subagentCost: totalUsageCost(usageBuckets),
-          terminal: runResult,
-        },
+        ctx.ui.notify(lines.join(" "), "info");
       };
+
+      if (parts.length === 0 || action === "status" || action === "list") {
+        showStatus();
+        return;
+      }
+
+      if (action === "reset") {
+        enabledHarnesses = normalizeEnabledHarnesses(DEFAULT_ENABLED_HARNESSES);
+        registerHerdrSubagentTool();
+        persistHarnesses();
+        ctx.ui.notify(
+          `Reset herdr harnesses to: ${enabledHarnesses.join(", ")}.`,
+          "info",
+        );
+        return;
+      }
+
+      if (action !== "enable" && action !== "disable") {
+        ctx.ui.notify(usage, "warning");
+        return;
+      }
+
+      const names = parts.slice(1).map((name) => name.toLowerCase());
+      if (names.length === 0) {
+        ctx.ui.notify(usage, "warning");
+        return;
+      }
+      const unknown = names.filter(
+        (name) => !(HARNESSES as readonly string[]).includes(name),
+      );
+      if (unknown.length > 0) {
+        ctx.ui.notify(
+          `Unknown harness${unknown.length === 1 ? "" : "es"}: ${unknown.join(", ")}. Valid harnesses: ${HARNESSES.join(", ")}.`,
+          "error",
+        );
+        return;
+      }
+      if (action === "disable" && names.includes("pi")) {
+        ctx.ui.notify(
+          "The pi harness is always enabled and cannot be disabled.",
+          "warning",
+        );
+        return;
+      }
+
+      const current = new Set(enabledHarnesses);
+      for (const name of names) {
+        if (action === "enable") current.add(name as Harness);
+        if (action === "disable") current.delete(name as Harness);
+      }
+      // Pi is always enabled.
+      current.add("pi");
+      enabledHarnesses = normalizeEnabledHarnesses([...current]);
+      registerHerdrSubagentTool();
+      persistHarnesses();
+      ctx.ui.notify(
+        `Enabled herdr harnesses: ${enabledHarnesses.join(", ")}.`,
+        "info",
+      );
     },
   });
 }
