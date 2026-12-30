@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "refreshIntervalMs": 60000,
   "display": {
     "showAlways": false,
     "showLabel": true
@@ -13,27 +14,28 @@
       "enabled": true,
       "mode": "bar-percent"
     },
+    "sevenDay": {
+      "enabled": true,
+      "mode": "bar-percent"
+    },
+    "monthly": {
+      "enabled": true,
+      "mode": "bar-percent"
+    },
     "fiveHourReset": {
       "enabled": true,
       "mode": "countdown"
     },
-    "sevenDay": {
+    "sevenDayReset": {
       "enabled": true,
-      "mode": "bar-percent"
+      "mode": "countdown"
+    },
+    "monthlyReset": {
+      "enabled": true,
+      "mode": "countdown"
     }
   },
   "colors": {
     "scheme": "none"
-  },
-  "refreshIntervalMs": 60000,
-  "customEndpoints": [
-    {
-      "name": "model-proxy",
-      "baseUrl": "http://100.101.224.41:8080",
-      "models": ["model-proxy/codex/*"],
-      "auth": {
-        "provider": "model-proxy"
-      }
-    }
-  ]
+  }
 }
