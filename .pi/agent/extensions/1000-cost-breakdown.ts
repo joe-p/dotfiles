@@ -97,6 +97,10 @@ export default function (pi: ExtensionAPI) {
     if (!ctx) return;
     try {
       const { own, subagents, total } = computeCostTotals(ctx);
+      if (!(total > 0)) {
+        ctx.ui.setStatus("cost", undefined);
+        return;
+      }
       const theme = ctx.ui.theme;
       let text: string;
       if (subagents > 0) {
