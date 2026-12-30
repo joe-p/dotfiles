@@ -109,11 +109,7 @@ interface HerdrWaitResult {
 }
 
 type TerminalWaitKind =
-  | "completed"
-  | "stopped"
-  | "exited"
-  | "timeout"
-  | "error";
+  "completed" | "stopped" | "exited" | "timeout" | "error";
 
 interface TerminalWaitOutcome {
   address: string;
@@ -600,6 +596,25 @@ function resolveCommand(command: string): string {
   return command;
 }
 
+const TERMINAL_NAME_MAX = 32;
+
+/**
+ * Derive a herdr terminal name from the task so herdr-app shows what the
+ * subagent is for instead of only the harness ("Pi"). hc requires 1-32 of
+ * a-z 0-9 - _ starting with a letter or digit, unique among live terminals,
+ * so append a short random suffix.
+ */
+function subagentTerminalName(task: string, harness: Harness): string {
+  const slug = task
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, TERMINAL_NAME_MAX - 6)
+    .replace(/-+$/, "");
+  const suffix = randomUUID().replace(/-/g, "").slice(0, 5);
+  return `${slug || harness}-${suffix}`;
+}
+
 function buildHarnessArgs(
   harness: Harness,
   prompt: string,
@@ -1051,19 +1066,42 @@ export default function (pi: ExtensionAPI) {
         ];
 
         const currentTerminal = process.env.HC_TERMINAL_ID?.trim() || undefined;
-        const hcArgs = ["run", "--bg", "--json", "--no-notify"];
-        if (currentTerminal) {
-          hcArgs.push("--parent", currentTerminal);
-        } else {
-          hcArgs.push("--no-parent");
-        }
-        hcArgs.push("--cwd", ctx.cwd, "--", ...argv);
+        let terminalName = subagentTerminalName(task, harness);
+        let runResult: HerdrRunResult | undefined;
+        for (let attempt = 0; ; attempt++) {
+          const hcArgs = [
+            "run",
+            "--bg",
+            "--json",
+            "--no-notify",
+            "--name",
+            terminalName,
+          ];
+          if (currentTerminal) {
+            hcArgs.push("--parent", currentTerminal);
+          } else {
+            hcArgs.push("--no-parent");
+          }
+          hcArgs.push("--cwd", ctx.cwd, "--", ...argv);
 
-        const runResult = await runHcJson<HerdrRunResult>(pi, hcArgs, {
-          signal,
-          cwd: ctx.cwd,
-          timeout: SPAWN_TIMEOUT_MS,
-        });
+          try {
+            runResult = await runHcJson<HerdrRunResult>(pi, hcArgs, {
+              signal,
+              cwd: ctx.cwd,
+              timeout: SPAWN_TIMEOUT_MS,
+            });
+            break;
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            if (attempt < 2 && /already named|name_taken/i.test(message)) {
+              terminalName = subagentTerminalName(task, harness);
+              continue;
+            }
+            throw error;
+          }
+        }
+        if (!runResult) throw new Error("hc run failed to start a terminal.");
 
         const address =
           typeof runResult.address === "string" ? runResult.address : undefined;
