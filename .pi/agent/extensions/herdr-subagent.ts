@@ -128,6 +128,10 @@ function createHerdrSubagentParams(enabled: readonly Harness[]) {
       description:
         "Interactive coding-agent harness to launch in the herdr terminal.",
     }),
+    name: Type.String({
+      description:
+        "Short name that easily identifies this subagent's role or task, used as the herdr terminal name (e.g. \"review-auth\" or \"fix-tests\"; lowercase letters, digits, - _ .; 1-32 chars). It is sanitized, and a short suffix is added only if the name is already taken.",
+    }),
     task: Type.String({
       description:
         "Task or prompt for the subagent. It is passed as the initial prompt; a final-response file instruction is appended automatically.",
@@ -148,6 +152,7 @@ function createHerdrSubagentParams(enabled: readonly Harness[]) {
 
 interface HerdrSubagentInput {
   harness: Harness;
+  name: string;
   task: string;
   model?: string;
   reasoning_effort?: string;
@@ -599,20 +604,32 @@ function resolveCommand(command: string): string {
 const TERMINAL_NAME_MAX = 32;
 
 /**
- * Derive a herdr terminal name from the task so herdr-app shows what the
- * subagent is for instead of only the harness ("Pi"). hc requires 1-32 of
- * a-z 0-9 - _ starting with a letter or digit, unique among live terminals,
- * so append a short random suffix.
+ * Sanitize a caller-provided subagent name into a herdr terminal name. hc
+ * requires 1-32 of a-z 0-9 - _ . starting with a letter or digit, unique among
+ * live terminals. Keep the readable name as-is; callers append a short random
+ * suffix only if the name is already taken or shaped like a terminal address
+ * (e.g. t7).
  */
-function subagentTerminalName(task: string, harness: Harness): string {
-  const slug = task
+function normalizeTerminalName(name: string): string {
+  return name
+    .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, TERMINAL_NAME_MAX - 6)
-    .replace(/-+$/, "");
-  const suffix = randomUUID().replace(/-/g, "").slice(0, 5);
-  return `${slug || harness}-${suffix}`;
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .slice(0, TERMINAL_NAME_MAX)
+    .replace(/[._-]+$/, "");
+}
+
+function isTerminalIdShaped(name: string): boolean {
+  return /^t[1-9][a-z0-9]*$/.test(name);
+}
+
+function withRandomSuffix(name: string): string {
+  const suffix = `-${randomUUID().replace(/-/g, "").slice(0, 5)}`;
+  const base = name
+    .slice(0, TERMINAL_NAME_MAX - suffix.length)
+    .replace(/[._-]+$/, "");
+  return `${base}${suffix}`;
 }
 
 function buildHarnessArgs(
@@ -1020,6 +1037,7 @@ export default function (pi: ExtensionAPI) {
       promptSnippet: `Spawn a ${harnessChoices} subagent in a persistent herdr terminal and return its terminal address and result file path immediately.`,
       promptGuidelines: [
         `Use herdr_subagent to delegate work to a fresh ${harnessChoices} agent without ending the current Pi session.`,
+        "Always pass name as a short, descriptive name that easily identifies the subagent (for example \"review-auth\" or \"fix-tests\"); it is shown as the herdr terminal name.",
         "herdr_subagent always returns immediately after spawning; you can spawn several subagents first, then call herdr_subagent_wait with all of their terminal addresses to wait for the first one to finish, then read its result file for the response.",
         "To continue a subagent after it finishes its current turn, call herdr_subagent_send with its terminal address; each send returns a fresh result file path, then call herdr_subagent_wait on that address and read the new result file.",
       ],
@@ -1034,6 +1052,13 @@ export default function (pi: ExtensionAPI) {
       ) {
         const task = params.task.trim();
         if (!task) throw new Error("task is required.");
+
+        const baseName = normalizeTerminalName(params.name ?? "");
+        if (!baseName) {
+          throw new Error(
+            "name must be a short name that identifies the subagent, containing letters or digits (e.g. \"review-auth\").",
+          );
+        }
 
         const harness = params.harness as Harness;
         if (!enabledHarnesses.includes(harness)) {
@@ -1066,7 +1091,9 @@ export default function (pi: ExtensionAPI) {
         ];
 
         const currentTerminal = process.env.HC_TERMINAL_ID?.trim() || undefined;
-        let terminalName = subagentTerminalName(task, harness);
+        let terminalName = isTerminalIdShaped(baseName)
+          ? withRandomSuffix(baseName)
+          : baseName;
         let runResult: HerdrRunResult | undefined;
         for (let attempt = 0; ; attempt++) {
           const hcArgs = [
@@ -1095,7 +1122,7 @@ export default function (pi: ExtensionAPI) {
             const message =
               error instanceof Error ? error.message : String(error);
             if (attempt < 2 && /already named|name_taken/i.test(message)) {
-              terminalName = subagentTerminalName(task, harness);
+              terminalName = withRandomSuffix(baseName);
               continue;
             }
             throw error;
