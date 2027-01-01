@@ -1,11 +1,10 @@
 {
   "lastChangelogVersion": "1.10.0",
   "defaultProvider": "model-proxy",
-  "defaultModel": "opencode-go/deepseek-v4.1-flash",
+  "defaultModel": "omp-pass/deepseek/deepseek-v4.1-flash",
   "defaultThinkingLevel": "high",
   "theme": "catppuccin-macchiato",
   "compaction": {
     "enabled": false
   }
 }
-

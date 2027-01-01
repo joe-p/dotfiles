@@ -7,11 +7,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
  * Subscription usage for model-proxy's unified usage endpoint.
  *
  * Calls `GET <model-proxy>/v1/usage?model=<model>` and renders the remaining
- * Codex (5h/7d) or OpenCode Go (rolling/weekly/monthly) subscription quota in
- * the Pi status line. The endpoint response is:
+ * Codex (5h/7d), OpenCode Go (rolling/weekly/monthly), or omp pass
+ * (5h/7d/30d) subscription quota in the Pi status line. The endpoint response
+ * is:
  *
  *   { "type": "openai",   "usage": <ChatGPT usage payload> }
  *   { "type": "opencode", "usage": { rolling, weekly, monthly } }
+ *   { "type": "omp",      "usage": <Stencil Cloud usage payload> }
  */
 
 const STATUS_KEY = "model-proxy-usage";
@@ -20,7 +22,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const FIVE_HOUR_SECONDS = 18_000;
 const SEVEN_DAY_SECONDS = 604_800;
 
-type UsageType = "openai" | "opencode";
+type UsageType = "openai" | "opencode" | "omp";
 type WindowName = "fiveHour" | "sevenDay" | "monthly";
 
 type WidgetMode = "percent" | "bar" | "bar-percent" | "hidden";
@@ -122,7 +124,18 @@ const DEFAULT_CONFIG: UsageConfig = {
   usagePath: "",
   timeoutMs: DEFAULT_TIMEOUT_MS,
   auth: { provider: "", apiKey: "" },
-  models: ["codex/*", "opencode-go/*", "*/codex/*", "*/opencode-go/*"],
+  models: [
+    "codex/*",
+    "opencode-go/*",
+    "omp-pass/*",
+    "omp/*",
+    "stencil/*",
+    "*/codex/*",
+    "*/opencode-go/*",
+    "*/omp-pass/*",
+    "*/omp/*",
+    "*/stencil/*",
+  ],
   display: {
     showAlways: false,
     showLabel: true,
@@ -347,16 +360,16 @@ function parseUnifiedUsageResponse(payload: unknown, nowMs = Date.now()): UsageS
     throw new Error("usage response is not an object");
   }
   const type = root.type;
-  if (type !== "openai" && type !== "opencode") {
+  if (type !== "openai" && type !== "opencode" && type !== "omp") {
     throw new Error("usage response has an unknown type");
   }
   const usage = root.usage;
   if (!isRecord(usage)) {
     throw new Error("usage response is missing usage data");
   }
-  return type === "openai"
-    ? parseOpenAIUsage(usage, nowMs)
-    : parseOpenCodeUsage(usage, nowMs);
+  if (type === "openai") return parseOpenAIUsage(usage, nowMs);
+  if (type === "opencode") return parseOpenCodeUsage(usage, nowMs);
+  return parseOMPUsage(usage, nowMs);
 }
 
 function parseOpenAIUsage(usage: Record<string, unknown>, nowMs: number): UsageSnapshot {
@@ -424,6 +437,53 @@ function parseOpenCodeWindow(value: unknown, nowMs: number): WindowUsage | undef
   const resetInSeconds = resetsAt === undefined ? null : secondsUntil(resetsAt, nowMs);
 
   return { remainingPercent: remaining, resetInSeconds, limited };
+}
+
+function parseOMPUsage(usage: Record<string, unknown>, nowMs: number): UsageSnapshot {
+  const windows: Partial<Record<WindowName, WindowUsage>> = {};
+  const rawWindows = asRecord(usage.windows);
+  const rolling = parseOMPWindow(rawWindows?.rolling5h, nowMs);
+  const weekly = parseOMPWindow(rawWindows?.weekly7d, nowMs);
+  const media = parseOMPWindow(rawWindows?.media30d, nowMs);
+  if (rolling) windows.fiveHour = rolling;
+  if (weekly) windows.sevenDay = weekly;
+  if (media) windows.monthly = media;
+
+  const isLimited = Object.values(windows).some((window) => window?.limited === true);
+  return { type: "omp", fetchedAt: nowMs, windows, isLimited };
+}
+
+function parseOMPWindow(value: unknown, nowMs: number): WindowUsage | undefined {
+  const window = asRecord(value);
+  if (!window) return undefined;
+
+  const usedFraction = finiteNumber(window.usedFraction) ?? finiteNumber(window.used_fraction);
+  let remainingPercent: number | null = null;
+  if (usedFraction !== undefined) {
+    remainingPercent = clamp(100 - usedFraction * 100, 0, 100);
+  } else {
+    const usedPercent = finiteNumber(window.usedPercent) ?? finiteNumber(window.percent);
+    if (usedPercent !== undefined) remainingPercent = clamp(100 - usedPercent, 0, 100);
+  }
+
+  const state = stringValue(window.state)?.toLowerCase();
+  const limited =
+    (state !== undefined && (state.includes("limit") || state === "exhausted" || state === "blocked" || state === "throttled")) ||
+    (remainingPercent !== null && remainingPercent <= 0);
+
+  const resetsAt = window.resetsAt ?? window.resets_at;
+  const resetInSeconds = secondsUntilValue(resetsAt, nowMs);
+
+  return { remainingPercent, resetInSeconds, limited };
+}
+
+function secondsUntilValue(value: unknown, nowMs: number): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const epochSeconds = value > 100_000_000_000 ? value / 1000 : value;
+    return Math.max(0, epochSeconds - nowMs / 1000);
+  }
+  const text = stringValue(value);
+  return text === undefined ? null : secondsUntil(text, nowMs);
 }
 
 function secondsUntil(isoOrSeconds: string, nowMs: number): number | null {
