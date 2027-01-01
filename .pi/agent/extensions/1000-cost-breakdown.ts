@@ -1,20 +1,25 @@
 /**
- * Usage Breakdown Status Extension
+ * Usage Breakdown Footer Extension
  *
  * Shows the parent session's own cost and token usage plus the totals
  * including all subagents recorded via
  * `pi.appendUsage({ kind: "subagent", ... })`.
  *
  * Pi's built-in footer already includes appended usage entries, so its totals
- * are the full totals; the cost status adds the split between the session
- * itself and its subagents, while the token status shows the total in Pi's
- * footer format: `↑input ↓output RcacheRead WcacheWrite CHcacheHit%`.
+ * are the full totals; the footer's usage and breakdown lines add the split
+ * between the session itself and its subagents. Token stats use Pi's footer
+ * format: `↑input ↓output RcacheRead WcacheWrite CHcacheHit%`, prefixed by the
+ * current context usage (`percent%/contextWindow`).
  */
 
 import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import {
+  clearFooterLine,
+  setFooterLine,
+} from "./lib/footer-state";
 
 interface UsageTotals {
   cost: number;
@@ -163,6 +168,25 @@ function totalTokens(usage: UsageTotals): number {
   return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 }
 
+function formatContextUsage(ctx: ExtensionContext): string | undefined {
+  const usage = ctx.getContextUsage();
+  if (!usage || !(usage.contextWindow > 0)) return undefined;
+  const percent = usage.percent;
+  const percentText = percent === null ? "?" : `${percent.toFixed(1)}%`;
+  const theme = ctx.ui.theme;
+  const percentStyled =
+    percent !== null && percent > 90
+      ? theme.fg("error", percentText)
+      : percent !== null && percent > 70
+        ? theme.fg("warning", percentText)
+        : theme.fg("text", percentText);
+  const windowText = theme.fg(
+    "dim",
+    `/${formatTokens(usage.contextWindow)}`,
+  );
+  return `${percentStyled}${windowText}`;
+}
+
 export default function (pi: ExtensionAPI) {
   let latestCtx: ExtensionContext | undefined;
   let unsubscribeCostChanged: (() => void) | undefined;
@@ -174,8 +198,28 @@ export default function (pi: ExtensionAPI) {
         computeTotals(ctx);
       const theme = ctx.ui.theme;
 
+      let usageText: string | undefined;
+      if (totalTokens(total) > 0) {
+        const totalText = formatTokenStats(total, latestOwnCacheHitRate);
+        const contextText = formatContextUsage(ctx);
+        const contextPrefix = contextText
+          ? `${contextText} ${theme.fg("dim", "|")} `
+          : "";
+        const ownText = formatTokenStats(own);
+        if (totalTokens(subagents) > 0 && ownText) {
+          usageText =
+            `${contextPrefix}` +
+            `${theme.fg("text", ownText)}` +
+            ` ${theme.fg("dim", "+")} ${theme.fg("muted", `${formatTokenStats(subagents)} sub`)}` +
+            ` ${theme.fg("dim", "=")} ${theme.fg("text", totalText)}`;
+        } else {
+          usageText = `${contextPrefix}${theme.fg("text", totalText)}`;
+        }
+      }
+      setFooterLine("usage", 30, usageText);
+
+      let costText: string | undefined;
       if (total.cost > 0) {
-        let costText: string;
         if (subagents.cost > 0) {
           costText =
             `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(own.cost))}` +
@@ -184,23 +228,15 @@ export default function (pi: ExtensionAPI) {
         } else {
           costText = `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(total.cost))}`;
         }
-        ctx.ui.setStatus("cost", costText);
-      } else {
-        ctx.ui.setStatus("cost", undefined);
       }
+      setFooterLine("breakdown", 40, costText);
 
-      if (totalTokens(total) > 0) {
-        ctx.ui.setStatus(
-          "tokens",
-          theme.fg("text", formatTokenStats(total, latestOwnCacheHitRate)),
-        );
-      } else {
-        ctx.ui.setStatus("tokens", undefined);
-      }
-
-      ctx.ui.setWidget("usage", undefined);
+      // Clear the old status keys in case this extension was hot-reloaded.
+      ctx.ui.setStatus("cost", undefined);
+      ctx.ui.setStatus("1-tokens", undefined);
+      ctx.ui.setStatus("tokens", undefined);
     } catch {
-      // Never let status rendering break the session.
+      // Never let footer rendering break the session.
     }
   };
 
@@ -212,6 +248,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => track(ctx));
   pi.on("message_end", (_event, ctx) => track(ctx));
   pi.on("turn_end", (_event, ctx) => track(ctx));
+  pi.on("session_compact", (_event, ctx) => track(ctx));
   pi.on("tool_result", (_event, ctx) => track(ctx));
   pi.on("tool_execution_end", (_event, ctx) => track(ctx));
 
@@ -221,8 +258,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     ctx.ui.setStatus("cost", undefined);
+    ctx.ui.setStatus("1-tokens", undefined);
     ctx.ui.setStatus("tokens", undefined);
-    ctx.ui.setWidget("usage", undefined);
+    clearFooterLine("usage");
+    clearFooterLine("breakdown");
     latestCtx = undefined;
     unsubscribeCostChanged?.();
     unsubscribeCostChanged = undefined;

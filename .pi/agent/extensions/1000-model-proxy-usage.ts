@@ -2,13 +2,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  clearFooterLine,
+  setFooterLine,
+} from "./lib/footer-state";
 
 /**
  * Subscription usage for model-proxy's unified usage endpoint.
  *
  * Calls `GET <model-proxy>/v1/usage?model=<model>` and renders the remaining
  * Codex (5h/7d), OpenCode Go (rolling/weekly/monthly), or omp pass
- * (5h/7d/30d) subscription quota in the Pi status line. The endpoint response
+ * (5h/7d/30d) subscription quota in the custom footer. The endpoint response
  * is:
  *
  *   { "type": "openai",   "usage": <ChatGPT usage payload> }
@@ -728,6 +732,7 @@ export default function modelProxyUsage(pi: ExtensionAPI): void {
     applyId += 1;
     latestCtx = undefined;
     ctx.ui.setStatus(STATUS_KEY, undefined);
+    clearFooterLine(STATUS_KEY);
   });
 
   if (typeof (pi as { registerCommand?: unknown }).registerCommand === "function") {
@@ -759,7 +764,7 @@ export default function modelProxyUsage(pi: ExtensionAPI): void {
 
     if (!config.enabled || !decideVisibility(config, model) || !model) {
       stopTimer();
-      ctx.ui.setStatus(STATUS_KEY, undefined);
+      setUsageWidget(ctx, undefined);
       return;
     }
 
@@ -779,7 +784,7 @@ export default function modelProxyUsage(pi: ExtensionAPI): void {
     const apiKey = await resolveApiKey(config, model, ctx.modelRegistry);
     if (!url || !apiKey) {
       stopTimer();
-      ctx.ui.setStatus(STATUS_KEY, neutral("Usage credentials unavailable", ctx.ui.theme));
+      setUsageWidget(ctx, neutral("Usage credentials unavailable", ctx.ui.theme));
       return;
     }
 
@@ -811,27 +816,32 @@ export default function modelProxyUsage(pi: ExtensionAPI): void {
 
     if (result.kind === "auth") {
       stopTimer();
-      ctx.ui.setStatus(STATUS_KEY, neutral("Usage auth failed", ctx.ui.theme));
+      setUsageWidget(ctx, neutral("Usage auth failed", ctx.ui.theme));
       return;
     }
 
     if (cached) {
       const text = formatUsageStatusLine(cached, config, ctx.ui.theme);
-      ctx.ui.setStatus(
-        STATUS_KEY,
+      setUsageWidget(
+        ctx,
         text ? `${text}${neutral(" (refresh failed)", ctx.ui.theme)}` : neutral("Usage refresh failed", ctx.ui.theme),
       );
       ensureTimer(ctx, config.refreshIntervalMs);
       return;
     }
 
-    ctx.ui.setStatus(STATUS_KEY, neutral("Usage refresh failed", ctx.ui.theme));
+    setUsageWidget(ctx, neutral("Usage refresh failed", ctx.ui.theme));
     ensureTimer(ctx, config.refreshIntervalMs);
   }
 
   function publish(ctx: StatusContext, snapshot: UsageSnapshot, config: UsageConfig): void {
     const text = formatUsageStatusLine(snapshot, config, ctx.ui.theme);
-    ctx.ui.setStatus(STATUS_KEY, text);
+    setUsageWidget(ctx, text);
+  }
+
+  function setUsageWidget(ctx: StatusContext, text: string | undefined): void {
+    setFooterLine(STATUS_KEY, 50, text);
+    ctx.ui.setStatus(STATUS_KEY, undefined);
   }
 
   function ensureTimer(ctx: StatusContext, delayMs: number): void {
