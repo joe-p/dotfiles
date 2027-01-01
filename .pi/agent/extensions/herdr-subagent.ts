@@ -270,26 +270,35 @@ function sessionSignature(dir: string): string {
 function addUsage(target: UsageTotals, raw: unknown): void {
   if (!raw || typeof raw !== "object") return;
   const usage = raw as Record<string, unknown>;
-  target.input += finiteNumber(usage.input);
-  target.output += finiteNumber(usage.output);
-  target.cacheRead += finiteNumber(usage.cacheRead);
-  target.cacheWrite += finiteNumber(usage.cacheWrite);
-  target.totalTokens += finiteNumber(usage.totalTokens);
+  const input = finiteNumber(usage.input);
+  const output = finiteNumber(usage.output);
+  const cacheRead = finiteNumber(usage.cacheRead);
+  const cacheWrite = finiteNumber(usage.cacheWrite);
+  const reportedTotalTokens = finiteNumber(usage.totalTokens);
+  target.input += input;
+  target.output += output;
+  target.cacheRead += cacheRead;
+  target.cacheWrite += cacheWrite;
+  target.totalTokens +=
+    reportedTotalTokens > 0
+      ? reportedTotalTokens
+      : input + output + cacheRead + cacheWrite;
 
   const rawCost = usage.cost;
   if (!rawCost || typeof rawCost !== "object") return;
   const cost = rawCost as Record<string, unknown>;
-  const input = finiteNumber(cost.input);
-  const output = finiteNumber(cost.output);
-  const cacheRead = finiteNumber(cost.cacheRead);
-  const cacheWrite = finiteNumber(cost.cacheWrite);
+  const costInput = finiteNumber(cost.input);
+  const costOutput = finiteNumber(cost.output);
+  const costCacheRead = finiteNumber(cost.cacheRead);
+  const costCacheWrite = finiteNumber(cost.cacheWrite);
   const reportedTotal = finiteNumber(cost.total);
-  const total = reportedTotal || input + output + cacheRead + cacheWrite;
+  const total =
+    reportedTotal || costInput + costOutput + costCacheRead + costCacheWrite;
 
-  target.cost.input += input;
-  target.cost.output += output;
-  target.cost.cacheRead += cacheRead;
-  target.cost.cacheWrite += cacheWrite;
+  target.cost.input += costInput;
+  target.cost.output += costOutput;
+  target.cost.cacheRead += costCacheRead;
+  target.cost.cacheWrite += costCacheWrite;
   target.cost.total += total;
 }
 
@@ -1196,7 +1205,7 @@ export default function (pi: ExtensionAPI) {
         ];
         if (piSessionDir) {
           lines.push(
-            "Its usage will be added to this session's cost totals when it finishes.",
+            "Its cost and token usage will be added to this session's totals when it finishes.",
           );
         }
         return {

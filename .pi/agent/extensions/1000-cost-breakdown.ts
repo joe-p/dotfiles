@@ -1,12 +1,14 @@
 /**
- * Cost Breakdown Status Extension
+ * Usage Breakdown Status Extension
  *
- * Shows the parent session's own cost plus the total cost including all
- * subagents recorded via `pi.appendUsage({ kind: "subagent", ... })`.
+ * Shows the parent session's own cost and token usage plus the totals
+ * including all subagents recorded via
+ * `pi.appendUsage({ kind: "subagent", ... })`.
  *
- * Pi's built-in footer cost already includes appended usage entries, so the
- * footer's `$total` is the full total; this status line adds the split between
- * the session itself and its subagents.
+ * Pi's built-in footer already includes appended usage entries, so its totals
+ * are the full totals; the cost status adds the split between the session
+ * itself and its subagents, while the token status shows the total in Pi's
+ * footer format: `↑input ↓output RcacheRead WcacheWrite CHcacheHit%`.
  */
 
 import type {
@@ -14,10 +16,19 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
-interface CostTotals {
-  own: number;
-  subagents: number;
-  total: number;
+interface UsageTotals {
+  cost: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+interface BreakdownTotals {
+  own: UsageTotals;
+  subagents: UsageTotals;
+  total: UsageTotals;
+  latestOwnCacheHitRate: number | undefined;
 }
 
 function finiteNumber(value: unknown): number {
@@ -40,6 +51,20 @@ function usageCost(raw: unknown): number {
   );
 }
 
+function createUsageTotals(): UsageTotals {
+  return { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+}
+
+function addUsage(target: UsageTotals, raw: unknown): void {
+  target.cost += usageCost(raw);
+  if (!raw || typeof raw !== "object") return;
+  const usage = raw as Record<string, unknown>;
+  target.input += finiteNumber(usage.input);
+  target.output += finiteNumber(usage.output);
+  target.cacheRead += finiteNumber(usage.cacheRead);
+  target.cacheWrite += finiteNumber(usage.cacheWrite);
+}
+
 function isSubagentUsage(entry: Record<string, unknown>): boolean {
   const kind = entry.kind;
   return (
@@ -47,18 +72,17 @@ function isSubagentUsage(entry: Record<string, unknown>): boolean {
   );
 }
 
-function computeCostTotals(ctx: ExtensionContext): CostTotals {
-  let own = 0;
-  let subagents = 0;
+function computeTotals(ctx: ExtensionContext): BreakdownTotals {
+  const own = createUsageTotals();
+  const subagents = createUsageTotals();
+  let latestOwnCacheHitRate: number | undefined;
 
   for (const raw of ctx.sessionManager.getEntries() as unknown[]) {
     if (!raw || typeof raw !== "object") continue;
     const entry = raw as Record<string, unknown>;
 
     if (entry.type === "usage" && entry.usage) {
-      const cost = usageCost(entry.usage);
-      if (isSubagentUsage(entry)) subagents += cost;
-      else own += cost;
+      addUsage(isSubagentUsage(entry) ? subagents : own, entry.usage);
       continue;
     }
 
@@ -67,9 +91,18 @@ function computeCostTotals(ctx: ExtensionContext): CostTotals {
       if (!message || typeof message !== "object") continue;
       const record = message as Record<string, unknown>;
       if (record.role === "assistant" && record.usage) {
-        own += usageCost(record.usage);
+        addUsage(own, record.usage);
+        const usage = record.usage as Record<string, unknown>;
+        const promptTokens =
+          finiteNumber(usage.input) +
+          finiteNumber(usage.cacheRead) +
+          finiteNumber(usage.cacheWrite);
+        latestOwnCacheHitRate =
+          promptTokens > 0
+            ? (finiteNumber(usage.cacheRead) / promptTokens) * 100
+            : undefined;
       } else if (record.role === "toolResult" && record.usage) {
-        own += usageCost(record.usage);
+        addUsage(own, record.usage);
       }
       continue;
     }
@@ -78,15 +111,56 @@ function computeCostTotals(ctx: ExtensionContext): CostTotals {
       (entry.type === "compaction" || entry.type === "branch_summary") &&
       entry.usage
     ) {
-      own += usageCost(entry.usage);
+      addUsage(own, entry.usage);
     }
   }
 
-  return { own, subagents, total: own + subagents };
+  return {
+    own,
+    subagents,
+    total: {
+      cost: own.cost + subagents.cost,
+      input: own.input + subagents.input,
+      output: own.output + subagents.output,
+      cacheRead: own.cacheRead + subagents.cacheRead,
+      cacheWrite: own.cacheWrite + subagents.cacheWrite,
+    },
+    latestOwnCacheHitRate,
+  };
 }
 
 function formatUsd(value: number): string {
   return `$${value.toFixed(4)}`;
+}
+
+function formatTokens(count: number): string {
+  if (count < 1000) return `${Math.round(count)}`;
+  if (count < 1e4) return `${(count / 1000).toFixed(1)}k`;
+  if (count < 1e6) return `${Math.round(count / 1000)}k`;
+  if (count < 1e7) return `${(count / 1e6).toFixed(1)}M`;
+  return `${Math.round(count / 1e6)}M`;
+}
+
+function formatTokenStats(
+  usage: UsageTotals,
+  cacheHitRate?: number,
+): string {
+  const parts: string[] = [];
+  if (usage.input) parts.push(`↑${formatTokens(usage.input)}`);
+  if (usage.output) parts.push(`↓${formatTokens(usage.output)}`);
+  if (usage.cacheRead) parts.push(`R${formatTokens(usage.cacheRead)}`);
+  if (usage.cacheWrite) parts.push(`W${formatTokens(usage.cacheWrite)}`);
+  if (
+    (usage.cacheRead > 0 || usage.cacheWrite > 0) &&
+    cacheHitRate !== undefined
+  ) {
+    parts.push(`CH${cacheHitRate.toFixed(1)}%`);
+  }
+  return parts.join(" ");
+}
+
+function totalTokens(usage: UsageTotals): number {
+  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -96,22 +170,35 @@ export default function (pi: ExtensionAPI) {
   const refresh = (ctx: ExtensionContext | undefined): void => {
     if (!ctx) return;
     try {
-      const { own, subagents, total } = computeCostTotals(ctx);
-      if (!(total > 0)) {
-        ctx.ui.setStatus("cost", undefined);
-        return;
-      }
+      const { own, subagents, total, latestOwnCacheHitRate } =
+        computeTotals(ctx);
       const theme = ctx.ui.theme;
-      let text: string;
-      if (subagents > 0) {
-        text =
-          `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(own))}` +
-          ` ${theme.fg("dim", "+")} ${theme.fg("muted", `${formatUsd(subagents)} sub`)}` +
-          ` ${theme.fg("dim", "=")} ${theme.fg("text", formatUsd(total))}`;
+
+      if (total.cost > 0) {
+        let costText: string;
+        if (subagents.cost > 0) {
+          costText =
+            `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(own.cost))}` +
+            ` ${theme.fg("dim", "+")} ${theme.fg("muted", `${formatUsd(subagents.cost)} sub`)}` +
+            ` ${theme.fg("dim", "=")} ${theme.fg("text", formatUsd(total.cost))}`;
+        } else {
+          costText = `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(total.cost))}`;
+        }
+        ctx.ui.setStatus("cost", costText);
       } else {
-        text = `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(total))}`;
+        ctx.ui.setStatus("cost", undefined);
       }
-      ctx.ui.setStatus("cost", text);
+
+      if (totalTokens(total) > 0) {
+        ctx.ui.setStatus(
+          "tokens",
+          theme.fg("text", formatTokenStats(total, latestOwnCacheHitRate)),
+        );
+      } else {
+        ctx.ui.setStatus("tokens", undefined);
+      }
+
+      ctx.ui.setWidget("usage", undefined);
     } catch {
       // Never let status rendering break the session.
     }
@@ -134,6 +221,8 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     ctx.ui.setStatus("cost", undefined);
+    ctx.ui.setStatus("tokens", undefined);
+    ctx.ui.setWidget("usage", undefined);
     latestCtx = undefined;
     unsubscribeCostChanged?.();
     unsubscribeCostChanged = undefined;
