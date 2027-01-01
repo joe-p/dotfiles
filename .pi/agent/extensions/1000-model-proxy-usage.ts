@@ -25,9 +25,8 @@ const SEVEN_DAY_SECONDS = 604_800;
 type UsageType = "openai" | "opencode" | "omp";
 type WindowName = "fiveHour" | "sevenDay" | "monthly";
 
-type WidgetMode = "percent" | "bar" | "bar-percent" | "hidden";
+type WidgetMode = "percent" | "hidden";
 type ResetMode = "countdown" | "clock" | "both" | "hidden";
-type BarStyleName = "blocks" | "thin" | "ascii" | "dots" | "squares" | "braille" | "custom";
 
 type WindowWidgetConfig = {
   enabled: boolean;
@@ -41,20 +40,9 @@ type ResetWidgetConfig = {
   mode: ResetMode;
 };
 
-type BarConfig = {
-  style: BarStyleName;
-  width: number;
-  partials: boolean;
-  custom: {
-    filled: string;
-    empty: string;
-    partials: string[];
-  };
-};
-
 type ColorConfig = {
   scheme: "none" | "traffic" | "cyan" | "green" | "mono";
-  target: "value" | "widget" | "bar" | "percent" | "none";
+  target: "value" | "widget" | "percent" | "none";
 };
 
 type UsageConfig = {
@@ -82,7 +70,6 @@ type UsageConfig = {
     sevenDayReset: ResetWidgetConfig;
     monthlyReset: ResetWidgetConfig;
   };
-  bar: BarConfig;
   colors: ColorConfig;
 };
 
@@ -100,12 +87,19 @@ type UsageSnapshot = {
   isLimited: boolean;
 };
 
+type ThemeColor =
+  | { kind: "indexed"; index: number }
+  | { kind: "rgb"; r: number; g: number; b: number }
+  | { kind: "oklch"; l: number; c: number; h: number };
+
 type Theme = {
   name?: string;
   fg(token: ColorToken, text: string): string;
+  style?(text: string, options: { fg?: ColorToken | ThemeColor }): string;
 };
 
 type ColorToken = "success" | "warning" | "error" | "muted" | "dim" | "text" | "accent";
+type UsageColor = ColorToken | "orange";
 
 type StatusContext = Pick<ExtensionContext, "cwd" | "model" | "modelRegistry" | "signal" | "ui"> & {
   ui: Pick<ExtensionContext["ui"], "setStatus"> & {
@@ -143,29 +137,14 @@ const DEFAULT_CONFIG: UsageConfig = {
     separator: " | ",
   },
   widgets: {
-    fiveHour: { enabled: true, label: "5h", mode: "bar-percent" },
-    sevenDay: { enabled: true, label: "7d", mode: "bar-percent" },
-    monthly: { enabled: true, label: "30d", mode: "bar-percent" },
-    fiveHourReset: { enabled: true, label: "5h ↺", mode: "countdown" },
-    sevenDayReset: { enabled: true, label: "7d ↺", mode: "countdown" },
-    monthlyReset: { enabled: true, label: "30d ↺", mode: "countdown" },
+    fiveHour: { enabled: true, label: "5h", mode: "percent" },
+    sevenDay: { enabled: true, label: "7d", mode: "percent" },
+    monthly: { enabled: true, label: "30d", mode: "percent" },
+    fiveHourReset: { enabled: true, label: "↺", mode: "countdown" },
+    sevenDayReset: { enabled: true, label: "↺", mode: "countdown" },
+    monthlyReset: { enabled: true, label: "↺", mode: "countdown" },
   },
-  bar: {
-    style: "squares",
-    width: 10,
-    partials: true,
-    custom: { filled: "▰", empty: "▱", partials: [] },
-  },
-  colors: { scheme: "none", target: "value" },
-};
-
-const BAR_STYLES: Record<Exclude<BarStyleName, "custom">, { filled: string; empty: string; partials: string[] }> = {
-  blocks: { filled: "█", empty: "░", partials: ["▏", "▎", "▍", "▌", "▋", "▊", "▉"] },
-  thin: { filled: "━", empty: "─", partials: [] },
-  ascii: { filled: "#", empty: "-", partials: [] },
-  dots: { filled: "●", empty: "○", partials: [] },
-  squares: { filled: "■", empty: "□", partials: [] },
-  braille: { filled: "⣿", empty: "⠀", partials: ["⣀", "⣤", "⣶"] },
+  colors: { scheme: "traffic", target: "percent" },
 };
 
 const WINDOW_NAMES: WindowName[] = ["fiveHour", "sevenDay", "monthly"];
@@ -205,12 +184,8 @@ function normalizeConfig(project: Record<string, unknown>, global: Record<string
   const rawAuth = isRecord(pick(["auth"])) ? (pick(["auth"]) as Record<string, unknown>) : {};
   const rawDisplay = isRecord(pick(["display"])) ? (pick(["display"]) as Record<string, unknown>) : {};
   const rawWidgets = isRecord(pick(["widgets"])) ? (pick(["widgets"]) as Record<string, unknown>) : {};
-  const rawBar = isRecord(pick(["bar"])) ? (pick(["bar"]) as Record<string, unknown>) : {};
-  const rawBarCustom = isRecord(rawBar.custom) ? rawBar.custom : {};
   const rawColors = isRecord(pick(["colors"])) ? (pick(["colors"]) as Record<string, unknown>) : {};
 
-  const barStyle = nonEmptyString(rawBar.style);
-  const widthNumber = finiteNumber(rawBar.width);
   const scheme = nonEmptyString(rawColors.scheme);
   const target = nonEmptyString(rawColors.target);
   const refresh = finiteNumber(pick(["refreshIntervalMs"]));
@@ -241,16 +216,6 @@ function normalizeConfig(project: Record<string, unknown>, global: Record<string
       fiveHourReset: normalizeResetWidget(rawWidgets.fiveHourReset, defaults.widgets.fiveHourReset),
       sevenDayReset: normalizeResetWidget(rawWidgets.sevenDayReset, defaults.widgets.sevenDayReset),
       monthlyReset: normalizeResetWidget(rawWidgets.monthlyReset, defaults.widgets.monthlyReset),
-    },
-    bar: {
-      style: isBarStyle(barStyle) ? barStyle : defaults.bar.style,
-      width: widthNumber === undefined ? defaults.bar.width : clamp(Math.round(widthNumber), 1, 40),
-      partials: booleanValue(rawBar.partials) ?? defaults.bar.partials,
-      custom: {
-        filled: nonEmptyString(rawBarCustom.filled) ?? defaults.bar.custom.filled,
-        empty: nonEmptyString(rawBarCustom.empty) ?? defaults.bar.custom.empty,
-        partials: stringArray(rawBarCustom.partials),
-      },
     },
     colors: {
       scheme: isColorScheme(scheme) ? scheme : defaults.colors.scheme,
@@ -590,16 +555,12 @@ function formatUsageStatusLine(
     const window = snapshot.windows[windowName];
     if (!window) continue;
     const widget = config.widgets[windowName];
-    const text = formatWindowWidget(window, widget, snapshot.isLimited, config, theme);
-    if (text) parts.push(text);
-  }
-
-  for (const windowName of WINDOW_NAMES) {
-    const window = snapshot.windows[windowName];
-    if (!window) continue;
+    const percentText = formatWindowWidget(window, widget, snapshot.isLimited, config, theme);
     const resetWidget = config.widgets[`${windowName}Reset` as const];
-    const text = formatResetWidget(window, resetWidget, theme, nowMs);
-    if (text) parts.push(text);
+    const resetText = formatResetWidget(window, resetWidget, theme, nowMs);
+    if (percentText && resetText) parts.push(`${percentText} ${resetText}`);
+    else if (percentText) parts.push(percentText);
+    else if (resetText) parts.push(resetText);
   }
 
   if (parts.length === 0) return undefined;
@@ -620,34 +581,15 @@ function formatWindowWidget(
   const percent = window.remainingPercent;
   if (percent === null) return undefined;
 
-  const bar = renderBar(percent, config.bar);
   const percentText = `${Math.round(clamp(percent, 0, 100))}%`;
-  let valueText: string;
-  switch (widget.mode) {
-    case "percent":
-      valueText = percentText;
-      break;
-    case "bar":
-      valueText = bar;
-      break;
-    case "bar-percent":
-    default:
-      valueText = `${bar} ${percentText}`;
-      break;
-  }
-
-  const fullText = `${widget.label} ${valueText}`;
+  const fullText = `${widget.label} ${percentText}`;
   const colorTarget = config.colors.target;
   if (colorTarget === "widget" || colorTarget === "value") {
     const color = usageColor(percent, isLimited ? true : window.limited, config, theme);
     return colorText(fullText, color, theme);
   }
-  if (colorTarget === "bar") {
-    return `${neutral(`${widget.label} `, theme)}${colorText(valueText, usageColor(percent, isLimited || window.limited, config, theme), theme)}`;
-  }
   if (colorTarget === "percent") {
-    const colored = `${colorText(bar, usageColor(percent, isLimited || window.limited, config, theme), theme)} ${colorText(percentText, usageColor(percent, isLimited || window.limited, config, theme), theme)}`;
-    return `${neutral(`${widget.label} `, theme)}${colored}`;
+    return `${neutral(`${widget.label} `, theme)}${colorText(percentText, usageColor(percent, isLimited || window.limited, config, theme), theme)}`;
   }
   return neutral(fullText, theme);
 }
@@ -694,46 +636,20 @@ function formatClock(seconds: number, nowMs: number): string {
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(resetAt);
 }
 
-function renderBar(percent: number, bar: BarConfig): string {
-  const width = clamp(Math.round(bar.width), 1, 40);
-  const style =
-    bar.style === "custom"
-      ? {
-          filled: firstGlyph(bar.custom.filled) ?? "▰",
-          empty: firstGlyph(bar.custom.empty) ?? "▱",
-          partials: bar.custom.partials.map((entry) => firstGlyph(entry)).filter((entry): entry is string => entry !== undefined),
-        }
-      : BAR_STYLES[bar.style] ?? BAR_STYLES.blocks;
-
-  const filledCells = (clamp(percent, 0, 100) / 100) * width;
-  if (bar.partials && style.partials.length > 0) {
-    const full = Math.min(width, Math.floor(filledCells));
-    const fraction = filledCells - full;
-    if (full < width && fraction > Number.EPSILON) {
-      const partialIndex = clamp(Math.ceil(fraction * (style.partials.length + 1)) - 1, 0, style.partials.length - 1);
-      const partial = style.partials[partialIndex] ?? style.partials[style.partials.length - 1] ?? "";
-      return style.filled.repeat(full) + partial + style.empty.repeat(Math.max(0, width - full - 1));
-    }
-    return style.filled.repeat(full) + style.empty.repeat(width - full);
-  }
-
-  const filled = clamp(Math.round(filledCells), 0, width);
-  return style.filled.repeat(filled) + style.empty.repeat(width - filled);
-}
-
 function usageColor(
   percent: number,
   isLimited: boolean,
   config: UsageConfig,
   theme: Theme | undefined,
-): ColorToken | undefined {
+): UsageColor | undefined {
   if (!theme || config.colors.scheme === "none" || config.colors.target === "none") return undefined;
   if (isLimited) return "error";
   switch (config.colors.scheme) {
     case "traffic":
-      if (percent >= 50) return "success";
-      if (percent >= 20) return "warning";
-      return "error";
+      if (percent < 10) return "error";
+      if (percent < 25) return "orange";
+      if (percent < 50) return "warning";
+      return undefined;
     case "green":
       return percent >= 50 ? "success" : percent >= 20 ? "warning" : "error";
     case "cyan":
@@ -745,8 +661,12 @@ function usageColor(
   }
 }
 
-function colorText(text: string, color: ColorToken | undefined, theme: Theme | undefined): string {
+function colorText(text: string, color: UsageColor | undefined, theme: Theme | undefined): string {
   if (!theme || !color) return text;
+  if (color === "orange") {
+    if (theme.style) return theme.style(text, { fg: { kind: "rgb", r: 0xf5, g: 0xa9, b: 0x7f } });
+    return theme.fg("warning", text);
+  }
   return theme.fg(color, text);
 }
 
@@ -986,20 +906,8 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
-function isBarStyle(value: string | undefined): value is BarStyleName {
-  return (
-    value === "blocks" ||
-    value === "thin" ||
-    value === "ascii" ||
-    value === "dots" ||
-    value === "squares" ||
-    value === "braille" ||
-    value === "custom"
-  );
-}
-
 function isWidgetMode(value: string | undefined): value is WidgetMode {
-  return value === "percent" || value === "bar" || value === "bar-percent" || value === "hidden";
+  return value === "percent" || value === "hidden";
 }
 
 function isResetMode(value: string | undefined): value is ResetMode {
@@ -1011,11 +919,7 @@ function isColorScheme(value: string | undefined): value is ColorConfig["scheme"
 }
 
 function isColorTarget(value: string | undefined): value is ColorConfig["target"] {
-  return value === "value" || value === "widget" || value === "bar" || value === "percent" || value === "none";
-}
-
-function firstGlyph(value: string): string | undefined {
-  return Array.from(value)[0];
+  return value === "value" || value === "widget" || value === "percent" || value === "none";
 }
 
 function isAbortError(error: unknown): boolean {

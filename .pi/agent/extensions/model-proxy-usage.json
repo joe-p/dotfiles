@@ -5,22 +5,18 @@
     "showAlways": false,
     "showLabel": true
   },
-  "bar": {
-    "style": "squares",
-    "width": 10
-  },
   "widgets": {
     "fiveHour": {
       "enabled": true,
-      "mode": "bar-percent"
+      "mode": "percent"
     },
     "sevenDay": {
       "enabled": true,
-      "mode": "bar-percent"
+      "mode": "percent"
     },
     "monthly": {
       "enabled": true,
-      "mode": "bar-percent"
+      "mode": "percent"
     },
     "fiveHourReset": {
       "enabled": true,
@@ -36,6 +32,7 @@
     }
   },
   "colors": {
-    "scheme": "none"
+    "scheme": "traffic",
+    "target": "percent"
   }
 }
