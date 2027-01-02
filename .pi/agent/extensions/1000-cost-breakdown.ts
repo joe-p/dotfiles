@@ -32,6 +32,7 @@ interface UsageTotals {
 interface BreakdownTotals {
   own: UsageTotals;
   subagents: UsageTotals;
+  subagentCount: number;
   total: UsageTotals;
   latestOwnCacheHitRate: number | undefined;
 }
@@ -80,6 +81,8 @@ function isSubagentUsage(entry: Record<string, unknown>): boolean {
 function computeTotals(ctx: ExtensionContext): BreakdownTotals {
   const own = createUsageTotals();
   const subagents = createUsageTotals();
+  const subagentNotes = new Set<string>();
+  let fallbackSubagentCount = 0;
   let latestOwnCacheHitRate: number | undefined;
 
   for (const raw of ctx.sessionManager.getEntries() as unknown[]) {
@@ -87,7 +90,17 @@ function computeTotals(ctx: ExtensionContext): BreakdownTotals {
     const entry = raw as Record<string, unknown>;
 
     if (entry.type === "usage" && entry.usage) {
-      addUsage(isSubagentUsage(entry) ? subagents : own, entry.usage);
+      if (isSubagentUsage(entry)) {
+        addUsage(subagents, entry.usage);
+        const note = typeof entry.note === "string" ? entry.note.trim() : "";
+        if (note) {
+          subagentNotes.add(note);
+        } else {
+          fallbackSubagentCount += 1;
+        }
+      } else {
+        addUsage(own, entry.usage);
+      }
       continue;
     }
 
@@ -123,6 +136,7 @@ function computeTotals(ctx: ExtensionContext): BreakdownTotals {
   return {
     own,
     subagents,
+    subagentCount: subagentNotes.size + fallbackSubagentCount,
     total: {
       cost: own.cost + subagents.cost,
       input: own.input + subagents.input,
@@ -194,9 +208,20 @@ export default function (pi: ExtensionAPI) {
   const refresh = (ctx: ExtensionContext | undefined): void => {
     if (!ctx) return;
     try {
-      const { own, subagents, total, latestOwnCacheHitRate } =
-        computeTotals(ctx);
+      const {
+        own,
+        subagents,
+        subagentCount,
+        total,
+        latestOwnCacheHitRate,
+      } = computeTotals(ctx);
       const theme = ctx.ui.theme;
+      const subagentLabel =
+        subagentCount > 0
+          ? ` ${theme.fg("dim", "(")}${theme.bold(
+              `${subagentCount} subagent${subagentCount === 1 ? "" : "s"}`,
+            )}${theme.fg("dim", ")")}`
+          : "";
 
       let usageText: string | undefined;
       if (totalTokens(total) > 0) {
@@ -209,9 +234,10 @@ export default function (pi: ExtensionAPI) {
         if (totalTokens(subagents) > 0 && ownText) {
           usageText =
             `${contextPrefix}` +
-            `${theme.fg("text", ownText)}` +
-            ` ${theme.fg("dim", "+")} ${theme.fg("muted", `${formatTokenStats(subagents)} sub`)}` +
-            ` ${theme.fg("dim", "=")} ${theme.fg("text", totalText)}`;
+            `${theme.fg("text", totalText)}` +
+            ` ${theme.fg("dim", "=")} ${theme.fg("muted", ownText)}` +
+            ` ${theme.fg("dim", "+")} ${theme.fg("muted", formatTokenStats(subagents))}` +
+            subagentLabel;
         } else {
           usageText = `${contextPrefix}${theme.fg("text", totalText)}`;
         }
@@ -222,9 +248,10 @@ export default function (pi: ExtensionAPI) {
       if (total.cost > 0) {
         if (subagents.cost > 0) {
           costText =
-            `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(own.cost))}` +
-            ` ${theme.fg("dim", "+")} ${theme.fg("muted", `${formatUsd(subagents.cost)} sub`)}` +
-            ` ${theme.fg("dim", "=")} ${theme.fg("text", formatUsd(total.cost))}`;
+            `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(total.cost))}` +
+            ` ${theme.fg("dim", "=")} ${theme.fg("muted", formatUsd(own.cost))}` +
+            ` ${theme.fg("dim", "+")} ${theme.fg("muted", formatUsd(subagents.cost))}` +
+            subagentLabel;
         } else {
           costText = `${theme.fg("dim", "cost")} ${theme.fg("text", formatUsd(total.cost))}`;
         }
