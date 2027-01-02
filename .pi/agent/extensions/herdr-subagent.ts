@@ -139,7 +139,7 @@ function createHerdrSubagentParams(enabled: readonly Harness[]) {
     model: Type.Optional(
       Type.String({
         description:
-          "Model to use (passed as --model; pi accepts provider/model or model:id forms).",
+          "Model to use (passed as --model; pi accepts provider/model or model:id forms). Defaults to the current session's model for pi subagents.",
       }),
     ),
     reasoning_effort: Type.Optional(
@@ -1075,7 +1075,12 @@ export default function (pi: ExtensionAPI) {
             `Harness "${harness}" is disabled. Enable it with /herdr-harnesses enable ${harness}. Enabled harnesses: ${enabledHarnesses.join(", ")}.`,
           );
         }
-        const model = params.model?.trim() || undefined;
+        const currentModel = ctx.model
+          ? `${ctx.model.provider}/${ctx.model.id}`
+          : undefined;
+        const model =
+          params.model?.trim() ||
+          (harness === "pi" ? currentModel : undefined);
         const effort = params.reasoning_effort?.trim() || undefined;
 
         const resultDir = join(tmpdir(), "pi-herdr-subagent");
