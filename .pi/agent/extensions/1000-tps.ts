@@ -31,7 +31,7 @@ export default function (pi: ExtensionAPI) {
     const text =
       `${theme.fg("dim", `${tps} tok/s`)}` +
       ` ${theme.fg("dim", "|")} ${modelText}` +
-      ` ${theme.fg("dim", "|")} ${theme.fg("dim", effort)}`;
+      ` ${theme.fg("dim", "|")} ${theme.style(effort, { fg: "text", bold: true })}`;
     setFooterInfoRight(text);
     // Clear the old status keys in case this extension was hot-reloaded.
     ctx.ui.setStatus("0-tps", undefined);
